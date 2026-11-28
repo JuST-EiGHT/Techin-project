@@ -6,7 +6,16 @@ import uuid
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.files import attachment
@@ -25,11 +34,14 @@ from app.schemas.traffic import (
     MacroOut,
     PrefixUpdate,
     ProductOption,
+    TrafficReportOut,
     TrafficSettings,
+    TrafficUploadOut,
 )
 from app.services import audit
 from app.services import traffic as svc
 from app.services import traffic_history as history
+from app.services import traffic_reports as reports_svc
 from app.services.stores import get_current_store
 from app.services.sync.finance import today_msk
 
@@ -235,3 +247,57 @@ async def link_versions(link_id: uuid.UUID, user: User = Depends(get_current_sto
         return await history.versions(db, user.id, link_id)
     except history.NotFound as exc:
         raise _gone() from exc
+
+
+# ---------- отчёты Ozon «Внешний трафик» (шаг 11.3, в составе 11.8) ----------
+
+
+def _report(r) -> TrafficReportOut:
+    return TrafficReportOut(
+        id=r.id, kind=r.kind, kind_title=reports_svc.KIND_TITLES.get(r.kind, r.kind), filename=r.filename,
+        period_start=r.period_start, period_end=r.period_end, period_from_name=r.period_from_name,
+        has_detail=r.has_detail, rows_count=r.rows_count, warnings=r.warnings or [],
+        uploaded_at=reports_svc._utc(r.uploaded_at), deleted=r.deleted_at is not None,
+    )
+
+
+@router.post("/reports", response_model=TrafficUploadOut, status_code=status.HTTP_201_CREATED)
+async def upload_report(file: UploadFile = File(...), user: User = Depends(get_current_store),
+                        db: AsyncSession = Depends(get_db)):
+    """Отчёт из кабинета Ozon «Продвижение → Внешний трафик → Отчёты»: «по заказам» или «по источникам трафика». Тот
+    же файл второй раз не сохраняется; более новый отчёт за те же дни заменяет старый в расчётах."""
+    content = await file.read(reports_svc.MAX_SIZE + 1)
+    try:
+        res = await reports_svc.upload(db, user.id, file.filename or "report.xlsx", content)
+    except reports_svc.ReportError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    r = res.report
+    period = f"{r.period_start:%d.%m.%Y} – {r.period_end:%d.%m.%Y}" if r.period_start else ""
+    msg = (f"Этот файл уже загружен {reports_svc._utc(r.uploaded_at):%d.%m.%Y} — ничего не изменилось" if res.duplicate
+           else f"Загружен отчёт «{reports_svc.KIND_TITLES[r.kind]}» за {period}: строк {r.rows_count}")
+    return TrafficUploadOut(report=_report(r), duplicate=res.duplicate, message=msg)
+
+
+@router.get("/reports", response_model=list[TrafficReportOut])
+async def list_reports(include_deleted: bool = Query(False), user: User = Depends(get_current_store),
+                       db: AsyncSession = Depends(get_db)):
+    return [_report(r) for r in await reports_svc.reports(db, user.id, include_deleted)]
+
+
+@router.delete("/reports/{report_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def hide_report(report_id: uuid.UUID, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """Скрыть: в расчётах — снова предыдущий отчёт за эти дни; файл остаётся."""
+    try:
+        await reports_svc.hide(db, user.id, report_id)
+    except reports_svc.NotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден") from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/reports/{report_id}/restore", response_model=TrafficReportOut)
+async def restore_report(report_id: uuid.UUID, user: User = Depends(get_current_store),
+                         db: AsyncSession = Depends(get_db)):
+    try:
+        return _report(await reports_svc.restore(db, user.id, report_id))
+    except reports_svc.NotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден") from exc

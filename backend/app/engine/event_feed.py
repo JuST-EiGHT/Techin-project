@@ -236,6 +236,7 @@ class Action:
 P = "/api/v1"
 INTEGRATIONS = "/dashboard/settings/integrations"
 LINKS = "/dashboard/advertising/links"
+REFERRAL = "/dashboard/advertising/referral"
 # (метод, шаблон пути) → понятное действие. Каждый изменяющий эндпоинт — здесь или в IGNORED (тест следит за этим).
 ACTIONS: dict[tuple[str, str], Action] = {
     ("PATCH", f"{P}/auth/me"): Action("Изменён профиль", "/dashboard/settings/account", "Профиль"),
@@ -372,6 +373,36 @@ ACTIONS: dict[tuple[str, str], Action] = {
     ("DELETE", f"{P}/traffic/links/{{link_id}}"): Action("Удалена ссылка с UTM", f"{LINKS}?tab=history", "Ссылки с UTM"),
     ("POST", f"{P}/traffic/links/{{link_id}}/restore"): Action("Возвращена ссылка с UTM", f"{LINKS}?tab=history",
                                                                "Ссылки с UTM", id_param="link"),
+    # реферальная программа (шаг 11.7)
+    ("PUT", f"{P}/referral/settings"): Action("Изменены настройки реферальной программы", REFERRAL,
+                                              "Реферальная программа"),
+    ("POST", f"{P}/referral/participants"): Action("Добавлен участник реферальной программы — создана личная ссылка",
+                                                   REFERRAL, "Реферальная программа"),
+    ("PATCH", f"{P}/referral/participants/{{participant_id}}"): Action(
+        "Изменён участник реферальной программы", REFERRAL, "Реферальная программа", id_param="participant"),
+    ("POST", f"{P}/referral/participants/{{participant_id}}/sent"): Action(
+        "Личная ссылка участнику отмечена отправленной", REFERRAL, "Реферальная программа", id_param="participant"),
+    ("POST", f"{P}/referral/participants/{{participant_id}}/unsent"): Action(
+        "Снята отметка «ссылка отправлена»", REFERRAL, "Реферальная программа", id_param="participant"),
+    ("DELETE", f"{P}/referral/participants/{{participant_id}}"): Action(
+        "Участник убран из реферальной программы", f"{REFERRAL}?tab=deleted", "Реферальная программа"),
+    ("POST", f"{P}/referral/participants/{{participant_id}}/restore"): Action(
+        "Участник возвращён в реферальную программу", REFERRAL, "Реферальная программа", id_param="participant"),
+    # покупки друзей и награды (шаги 11.8, 11.9); отчёты «Внешний трафик» — в составе 11.8
+    ("POST", f"{P}/traffic/reports"): Action("Загружен отчёт Ozon «Внешний трафик»", f"{REFERRAL}?tab=purchases",
+                                             "Реферальная программа"),
+    ("DELETE", f"{P}/traffic/reports/{{report_id}}"): Action("Скрыт отчёт Ozon «Внешний трафик»",
+                                                            f"{REFERRAL}?tab=purchases", "Реферальная программа"),
+    ("POST", f"{P}/traffic/reports/{{report_id}}/restore"): Action("Возвращён отчёт Ozon «Внешний трафик»",
+                                                                  f"{REFERRAL}?tab=purchases", "Реферальная программа"),
+    ("PUT", f"{P}/referral/reward-rule"): Action("Изменено правило наград реферальной программы",
+                                                 f"{REFERRAL}?tab=codes", "Реферальная программа"),
+    ("POST", f"{P}/referral/actions/{{preview_id}}/apply"): Action("Создана акция с промокодами в Ozon",
+                                                                  f"{REFERRAL}?tab=codes", "Реферальная программа"),
+    ("POST", f"{P}/referral/participants/{{participant_id}}/reward"): Action(
+        "Участнику выдан промокод", REFERRAL, "Реферальная программа", id_param="participant"),
+    ("POST", f"{P}/referral/rewards/{{reward_id}}/sent"): Action("Промокод участнику отмечен отправленным", REFERRAL,
+                                                                "Реферальная программа"),
     ("PUT", f"{P}/discounts/rule"): Action("Изменено правило подсказки по заявкам на скидку",
                                           "/dashboard/products/discounts", "Заявки на скидку"),
 }
@@ -409,6 +440,8 @@ IGNORED: set[tuple[str, str]] = {
     ("POST", f"{P}/traffic/links/build"), ("POST", f"{P}/traffic/links/export"),
     # «Открыть — продлить» у ссылки с диплинком — как «Ок»: служебное, не событие
     ("POST", f"{P}/traffic/links/{{link_id}}/opened"),
+    # предпросмотр акции — расчёт; загрузка промокодов из Ozon — служебное
+    ("POST", f"{P}/referral/actions/preview"), ("POST", f"{P}/referral/actions/{{action_id}}/codes"),
 }
 COSTS_TEMPLATE = f"{P}/costs/{{offer_id:path}}"
 

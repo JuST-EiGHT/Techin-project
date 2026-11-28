@@ -1,7 +1,23 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, Uuid, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    Numeric,
+    String,
+    Text,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -54,3 +70,96 @@ class TrafficLinkOpen(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     link_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class TrafficReport(Base):
+    """Загруженный отчёт Ozon «Внешний трафик» (шаг 11.3, в составе 11.8): файл как есть (правило 12) и что из него
+    прочитано. Тот же файл второй раз не сохраняется; более новый отчёт за те же дни заменяет старый в расчётах (строки
+    старого остаются). Скрыть — `deleted_at`, файл остаётся."""
+
+    __tablename__ = "traffic_reports"
+    __table_args__ = (
+        Index("ix_traffic_reports_user", "user_id", "kind", "uploaded_at"),
+        Index("ix_traffic_reports_sha", "user_id", "file_sha256"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)  # sources | orders
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    period_start: Mapped[date | None] = mapped_column(Date)
+    period_end: Mapped[date | None] = mapped_column(Date)
+    period_from_name: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    has_detail: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # номера заказов есть
+    rows_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    warnings: Mapped[list | None] = mapped_column(JSON)
+    file_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TrafficOrderRow(Base):
+    """Заказ из отчёта «по заказам» (лист «Детализация по заказам»; без него — итог по товару за день). Производная:
+    пересоздаётся из файла."""
+
+    __tablename__ = "traffic_order_rows"
+    __table_args__ = (
+        Index("ix_traffic_order_rows_report", "report_id"),
+        Index("ix_traffic_order_rows_user_content", "user_id", "content"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    report_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("traffic_reports.id", ondelete="CASCADE"),
+                                                 nullable=False)
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    sku: Mapped[int | None] = mapped_column(BigInteger)
+    product_name: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    utm_source: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    utm_medium: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    campaign: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    content: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    term: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)  # session | window
+    qty: Mapped[int] = mapped_column(Integer, nullable=False)
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))  # «по предельной цене»
+    amount_no_promo: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))  # «по предельной цене без акций»
+    order_number: Mapped[str | None] = mapped_column(String(64))  # как в отчёте, частично скрыт
+
+
+class TrafficSourceRow(Base):
+    """Строка отчёта «по источникам трафика»: день и метки — сессии, карточка, корзина, заказы. Производная."""
+
+    __tablename__ = "traffic_source_rows"
+    __table_args__ = (
+        Index("ix_traffic_source_rows_report", "report_id"),
+        Index("ix_traffic_source_rows_user_content", "user_id", "content"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    report_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("traffic_reports.id", ondelete="CASCADE"),
+                                                 nullable=False)
+    line_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    utm_source: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    utm_medium: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    campaign: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    content: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    term: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    page_type: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    sessions: Mapped[int | None] = mapped_column(Integer)
+    card_views: Mapped[int | None] = mapped_column(Integer)
+    cart: Mapped[int | None] = mapped_column(Integer)
+    favorites: Mapped[int | None] = mapped_column(Integer)
+    bounces: Mapped[int | None] = mapped_column(Integer)
+    duration_s: Mapped[int | None] = mapped_column(Integer)
+    session_qty: Mapped[int | None] = mapped_column(Integer)
+    session_sum: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    session_sum_no_promo: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    window_qty: Mapped[int | None] = mapped_column(Integer)
+    window_sum: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
+    window_sum_no_promo: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
