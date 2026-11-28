@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
+import { BackLink } from '@/components/back-link'
 import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
 import { BankHintBox, ManualTotal } from '@/components/finance'
@@ -128,9 +129,7 @@ export default function ReportPage({ params }: { params: { id: string } }) {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <Link href="/dashboard/analytics/reports" className="text-sm text-muted hover:text-fg">
-        ← Все отчёты
-      </Link>
+      <BackLink href="/dashboard/analytics/reports" label="Все отчёты" testid="report-back" className="inline-block text-sm text-muted hover:text-fg" />
       <FormError message={error} />
       {!report && !error && (
         <div className="space-y-5" aria-busy>

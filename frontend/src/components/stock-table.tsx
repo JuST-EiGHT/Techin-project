@@ -14,6 +14,7 @@ import { SortTh as TableSortTh } from '@/components/table'
 import { HelpTip, Segmented, Skeleton, Sub, buttonClass } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
+import { useReturnState } from '@/lib/return-to'
 import {
   STATUS,
   STATUS_ORDER,
@@ -135,11 +136,11 @@ export function StockTablePanel({
 }) {
   const [data, setData] = useState<StockTableData | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [sort, setSort] = useState<TableSort>('offer_id')
-  const [order, setOrder] = useState<'asc' | 'desc'>('asc')
-  const [includeEmpty, setIncludeEmpty] = useState(false)
-  const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
+  const [sort, setSort] = useReturnState<TableSort>('stocks.sort', 'offer_id')
+  const [order, setOrder] = useReturnState<'asc' | 'desc'>('stocks.order', 'asc')
+  const [includeEmpty, setIncludeEmpty] = useReturnState('stocks.includeEmpty', false)
+  const [search, setSearch] = useReturnState('stocks.search', '')
+  const [query, setQuery] = useReturnState('stocks.query', '')
   const [hidden, setHidden] = useState<ColumnKey[]>(DEFAULT_HIDDEN)
 
   useEffect(() => setHidden(readHidden()), [])
@@ -401,9 +402,15 @@ function Rows({
   filtered: boolean
   onWarehouse: (id: string) => void
 }) {
-  const [open, setOpen] = useState<Set<string>>(new Set())
+  // раскрытые группы — и после возврата со страницы товара (lib/return-to.ts); другая группировка — заново
+  const [open, setOpen] = useReturnState<Set<string>>('stocks.open', () => new Set())
   const group = data?.group
-  useEffect(() => setOpen(new Set()), [group])
+  const shownGroup = useRef(group)
+  useEffect(() => {
+    if (group === undefined) return // загрузка — группировка та же
+    if (shownGroup.current !== undefined && shownGroup.current !== group) setOpen(new Set())
+    shownGroup.current = group
+  }, [group, setOpen])
   if (data === null)
     return (
       <div className="space-y-2 p-4">

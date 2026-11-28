@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useState } from 'react'
 
+import { BackLink } from '@/components/back-link'
 import { Copyable } from '@/components/copy'
 import { AnalyticsFilters, CoverageNote, MetricsState, useAnalyticsFilter, useMetrics } from '@/components/analytics'
 import { FormError } from '@/components/AuthForm'
@@ -69,7 +70,7 @@ function ProductPage() {
   if (notFound) {
     return (
       <div className="mx-auto max-w-3xl space-y-4" data-testid="product-not-found">
-        <BackLink />
+        <ProductBack />
         <section className="rounded-xl border border-line bg-card p-6">
           <h1 className="text-lg font-semibold">Товар не найден</h1>
           <p className="mt-2 text-sm text-muted">Его нет в этом магазине: возможно, ссылка от другого магазина или товар удалён из каталога Ozon.</p>
@@ -82,7 +83,7 @@ function ProductPage() {
   const range = `period=custom&from=${from}&to=${to}&product=${id}`
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <BackLink />
+      <ProductBack />
       <FormError message={error} />
       {!data && !error && <p className="text-sm text-muted">Загрузка…</p>}
       {data && item && (
@@ -199,12 +200,9 @@ function ProductPage() {
   )
 }
 
-function BackLink() {
-  return (
-    <Link href="/dashboard/products" className="inline-block text-sm text-muted hover:text-accent" data-testid="product-back">
-      ← Все товары
-    </Link>
-  )
+/** «← Все товары» — или туда, откуда пришли (из аналитики, складов, акции — с теми же фильтрами), lib/return-to.ts. */
+function ProductBack() {
+  return <BackLink href="/dashboard/products" label="Все товары" testid="product-back" />
 }
 
 function Quick({ href, children }: { href: string; children: React.ReactNode }) {

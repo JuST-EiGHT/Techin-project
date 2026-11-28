@@ -12,6 +12,7 @@ import { type SortValue, SortTh, num, sortRows } from '@/components/table'
 import { type AnalyticsFilter, formatMetric } from '@/lib/analytics'
 import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
+import { useReturnState } from '@/lib/return-to'
 
 export type Criterion = 'revenue' | 'profit' | 'qty'
 type Group = 'A' | 'B' | 'C'
@@ -266,8 +267,8 @@ const BY: Record<SortKey, (i: AbcItem) => SortValue> = {
 
 /** Товары: группа, показатель, доля, накопленная доля, к прошлому периоду и смена группы, ABC по выручке и прибыли. */
 export function AbcTable({ data, filter, pick, onPick }: { data: AbcData; filter: AnalyticsFilter; pick: string; onPick: (p: string) => void }) {
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'rank', desc: false })
+  const [search, setSearch] = useReturnState('abcTable.search', '')
+  const [sort, setSort] = useReturnState<{ key: SortKey; desc: boolean }>('abcTable.sort', { key: 'rank', desc: false })
   const [error, setError] = useState<string | null>(null)
   const c = CRITERIA.find((x) => x.value === data.criterion)!
   const rows = useMemo(() => {

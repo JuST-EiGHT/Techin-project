@@ -16,6 +16,7 @@ import { StockTablePanel, TABLE_STATUSES } from '@/components/stock-table'
 import { refreshSyncStatus } from '@/lib/sync'
 import { RefreshData } from '@/components/sync'
 import { api, errorMessage } from '@/lib/api'
+import { useReturnState } from '@/lib/return-to'
 import {
   type ProductStock,
   STATUS,
@@ -64,7 +65,7 @@ function Warehouses() {
   const [sync, setSync] = useState<SyncStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
-  const [showInactive, setShowInactive] = useState(false)
+  const [showInactive, setShowInactive] = useReturnState('warehouses.showInactive', false)
   const wasActive = useRef(false)
   const tableRef = useRef<HTMLElement>(null)
 
@@ -139,7 +140,7 @@ function Warehouses() {
   const activeWarehouses = summary?.warehouses.filter((w) => w.is_active) ?? []
   const inactive = summary?.warehouses.filter((w) => !w.is_active) ?? []
   const totalsStatus = (STATUS_ORDER as string[]).includes(status) ? (status as StatusKey) : ''
-  const [showWarehouses, setShowWarehouses] = useState(false)
+  const [showWarehouses, setShowWarehouses] = useReturnState('warehouses.showWarehouses', false)
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -313,7 +314,7 @@ function Attention({ summary, thresholds }: { summary: Summary; thresholds: Thre
   const ending = summary.running_out.slice(0, ATTENTION_SHOWN)
   const idle = summary.lying.slice(0, ATTENTION_SHOWN)
   const noCost = (summary.no_cost ?? []).slice(0, ATTENTION_SHOWN)
-  const [tab, setTab] = useState<AttentionTab>(summary.running_out_total ? 'ending' : summary.lying_total ? 'idle' : noCost.length ? 'no_cost' : 'ending')
+  const [tab, setTab] = useReturnState<AttentionTab>('warehouses.tab', summary.running_out_total ? 'ending' : summary.lying_total ? 'idle' : noCost.length ? 'no_cost' : 'ending')
   const link = {
     ending: summary.running_out_total > 0 ? { href: '/dashboard/products?filter=low_stock', label: 'Все →' } : null,
     idle: { href: '/dashboard/warehouses/withdrawal', label: 'На вывоз →' },

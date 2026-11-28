@@ -12,6 +12,7 @@ import { RollbackModal, signedPct } from '@/components/price-history'
 import { Badge, fmtDateTime, rub } from '@/components/reports'
 import { api, errorMessage } from '@/lib/api'
 import { CHANGE_STATUS_TONE, type PriceHistoryItem, type PriceHistoryPage } from '@/lib/pricing'
+import { useReturnState } from '@/lib/return-to'
 
 const PERIODS = [
   { days: 7, label: '7 дней' },
@@ -50,12 +51,12 @@ function PriceHistory() {
   const router = useRouter()
   const pathname = usePathname()
   const product = params.get('product')
-  const [range, setRange] = useState(() => lastDays(30))
-  const [preset, setPreset] = useState<string | null>('30')
-  const [status, setStatus] = useState('')
-  const [kind, setKind] = useState('')
-  const [searchText, setSearchText] = useState('')
-  const [search, setSearch] = useState('')
+  const [range, setRange] = useReturnState('priceHistory.range', () => lastDays(30))
+  const [preset, setPreset] = useReturnState<string | null>('priceHistory.preset', '30')
+  const [status, setStatus] = useReturnState('priceHistory.status', '')
+  const [kind, setKind] = useReturnState('priceHistory.kind', '')
+  const [searchText, setSearchText] = useReturnState('priceHistory.searchText', '')
+  const [search, setSearch] = useReturnState('priceHistory.search', '')
   const [data, setData] = useState<PriceHistoryPage | null>(null)
   const [items, setItems] = useState<PriceHistoryItem[]>([])
   const [error, setError] = useState<string | null>(null)

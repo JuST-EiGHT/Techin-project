@@ -4,6 +4,7 @@
 // колонки открывает меню «Сначала больше / Сначала меньше» (у текста — «От А до Я / От Я до А», у дат — «Сначала новые
 // / Сначала старые»); отсортированная колонка — на мягком фоне с полосой акцента снизу и стрелкой у названия.
 // - `useSort` — сортировка строк на странице: значение колонки берёт функция; нет данных — всегда в конце, а не как 0.
+//   Вернулись на страницу кнопкой «назад» — сортировка та же (lib/return-to.ts).
 // - `SortTh` — заголовок колонки. Таблицам, которые сортирует сервер (страницы), — те же заголовки: `active` и `onSort`
 //   задаёт страница.
 import { ArrowDown, ArrowDownAZ, ArrowDownNarrowWide, ArrowDownWideNarrow, ArrowDownZA, ArrowUp, ChevronDown, X } from 'lucide-react'
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 
 import { useExclusiveMenu } from '@/hooks/useDismiss'
+import { useReturnState } from '@/lib/return-to'
 
 export type SortDir = 'asc' | 'desc'
 export type SortState<K extends string = string> = { key: K; dir: SortDir } | null
@@ -60,7 +62,8 @@ export function sortRows<T>(rows: readonly T[], dir: SortDir, value: (row: T) =>
  * `<SortTh {...s.th('revenue')}>Выручка</SortTh>` и `s.rows.map(…)`. Без выбранной колонки — порядок как пришёл.
  */
 export function useSort<T, K extends string>(rows: readonly T[] | null | undefined, by: Record<K, (row: T) => SortValue>, initial: SortState<K> = null) {
-  const [sort, setSort] = useState<SortState<K>>(initial)
+  // ушли на товар и вернулись «назад» — та же сортировка (lib/return-to.ts); ключ — набор колонок таблицы
+  const [sort, setSort] = useReturnState<SortState<K>>(`sort:${Object.keys(by).join(',')}`, initial)
   const sorted = useMemo(() => {
     const list = rows ?? []
     if (!sort || !by[sort.key]) return [...list]
@@ -91,7 +94,7 @@ const OPTIONS: Record<SortKind, { dir: SortDir; label: string; icon: typeof Arro
   ],
 }
 
-type MenuPos = { top: number; left: number }
+type MenuPos = { top: number; left: number; above: number }
 
 /**
  * Заголовок сортируемой колонки. `active` — направление, если таблица отсортирована по этой колонке; `onSort(null)` —
@@ -144,7 +147,7 @@ export function SortTh({
     if (!r) return
     const width = 208
     const left = Math.min(Math.max(8, align === 'right' ? r.right - width : r.left), window.innerWidth - width - 8)
-    setPos({ top: r.bottom + 6, left })
+    setPos({ top: r.bottom + 6, left, above: r.top - 6 })
   }
 
   // меню рисуется поверх страницы (у таблицы прокрутка вбок — внутри неё оно обрезалось бы); закрывается кликом мимо,
@@ -179,8 +182,12 @@ export function SortTh({
   useLayoutEffect(() => {
     if (!open) return
     const items = menu.current
-    ;(items?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus()
-  }, [open])
+    // заголовок у нижнего края экрана — меню открывается вверх, а не уходит за край
+    const h = items?.offsetHeight ?? 0
+    if (pos && pos.top + h > window.innerHeight - 8 && pos.above - h >= 8) setPos({ ...pos, top: pos.above - h })
+    // фокус без прокрутки страницы: прокрутка закрывает меню — оно открывалось и сразу закрывалось
+    ;(items?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items?.querySelector<HTMLButtonElement>('[role="menuitemradio"]'))?.focus({ preventScroll: true })
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function pick(dir: SortDir | null) {
     onSort(dir)

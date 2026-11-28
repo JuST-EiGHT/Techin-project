@@ -35,6 +35,7 @@ import {
   type QuickFilter,
 } from '@/lib/products'
 import { useOnPriceSettingsChange, useSettings } from '@/lib/settings'
+import { useReturnState } from '@/lib/return-to'
 
 type Sort = 'offer_id' | 'name' | ColumnKey
 type SyncStatus = {
@@ -124,12 +125,12 @@ function Products() {
     [params, pathname, router],
   )
 
-  const [searchText, setSearchText] = useState('')
-  const [search, setSearch] = useState('')
-  const [archived, setArchived] = useState(false)
-  const [sort, setSort] = useState<Sort>('offer_id')
-  const [order, setOrder] = useState<'asc' | 'desc'>('asc')
-  const [offset, setOffset] = useState(0)
+  const [searchText, setSearchText] = useReturnState('products.searchText', '')
+  const [search, setSearch] = useReturnState('products.search', '')
+  const [archived, setArchived] = useReturnState('products.archived', false)
+  const [sort, setSort] = useReturnState<Sort>('products.sort', 'offer_id')
+  const [order, setOrder] = useReturnState<'asc' | 'desc'>('products.order', 'asc')
+  const [offset, setOffset] = useReturnState('products.offset', 0)
   const [hidden, setHidden] = useState<ColumnKey[]>(DEFAULT_HIDDEN)
   const [data, setData] = useState<ProductsPage | null>(null)
   const [busy, setBusy] = useState(true)
@@ -147,12 +148,14 @@ function Products() {
   useEffect(() => setHidden(readHidden()), [])
 
   useEffect(() => {
+    const next = searchText.trim()
+    if (next === search) return // уже применён — в том числе вернулись на страницу с тем же поиском и страницей списка
     const t = setTimeout(() => {
-      setSearch(searchText.trim())
+      setSearch(next)
       setOffset(0)
     }, 300)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, search])
 
   useEffect(() => {
     const id = ++seq.current
