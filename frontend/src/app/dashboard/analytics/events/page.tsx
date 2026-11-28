@@ -7,6 +7,7 @@ import { Suspense } from 'react'
 
 import { AnalyticsFilters, AnalyticsTabs, useAnalyticsFilter } from '@/components/analytics'
 import { FeedList, type FeedKind, KINDS, KindFilter, useFeed } from '@/components/event-feed'
+import { PageHeader } from '@/components/ui'
 
 export default function EventsPage() {
   return (
@@ -33,13 +34,9 @@ function Events() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Аналитика</h1>
-        <p className="mt-1 text-sm text-muted">
-          Что происходило с магазином: цены, акции, остатки, аномалии, ваши действия и ошибки загрузки — одной лентой, новые сверху.
-        </p>
-      </div>
-      <AnalyticsTabs />
+      <PageHeader title="Аналитика" description={<>Что происходило с магазином: цены, акции, остатки, аномалии, ваши действия и ошибки загрузки — одной лентой, новые сверху.</>}>
+        <AnalyticsTabs />
+      </PageHeader>
       <AnalyticsFilters
         value={filter}
         onChange={update}

@@ -8,6 +8,7 @@ import { Suspense } from 'react'
 import { AnalyticsFilters, AnalyticsTabs, CoverageNote, MetricsState, useAnalyticsFilter, useMetrics } from '@/components/analytics'
 import { ProductsView } from '@/components/products-pnl'
 import { ExpenseStructure, ProfitChart, ProfitFigures, profitParams, useProfitStructure } from '@/components/profit-analytics'
+import { PageHeader } from '@/components/ui'
 import { useCostLabel } from '@/lib/settings'
 
 export default function ProfitAnalyticsPage() {
@@ -28,13 +29,9 @@ function Profit() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Аналитика</h1>
-        <p className="mt-1 text-sm text-muted">
-          Сколько заработали и на что ушли деньги: расходы по группам, товары в минус и с низкой маржой — до исходных начислений Ozon.
-        </p>
-      </div>
-      <AnalyticsTabs />
+      <PageHeader title="Аналитика" description={<>Сколько заработали и на что ушли деньги: расходы по группам, товары в минус и с низкой маржой — до исходных начислений Ozon.</>}>
+        <AnalyticsTabs />
+      </PageHeader>
       <AnalyticsFilters value={filter} onChange={update} kinds={['finance', 'products']} />
       <MetricsState error={error ?? sError} loading={loading} empty={!data && !s} />
       {s && <ProfitFigures s={s} costLabel={costLabel} />}

@@ -12,6 +12,7 @@ import { FormError } from '@/components/AuthForm'
 import { PromoActionModal } from '@/components/promo-action'
 import { PromotionResultsBlock } from '@/components/promo-results'
 import { SearchBox } from '@/components/filters'
+import { SyncRefresh } from '@/components/sync'
 import { pctText, rub } from '@/components/reports'
 import { Badge, HelpTip, PageHeader, Stat, StatGrid, Tabs, buttonClass } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
@@ -121,6 +122,7 @@ function PromotionPage() {
         <PageHeader
           title={p.title}
           titleTestid="promo-title"
+          refresh={<SyncRefresh kinds={['promotions']} />}
           description={
             <span data-testid="promo-title-sub">
               {fmtDate(p.date_from)} — {fmtDate(p.date_to)}

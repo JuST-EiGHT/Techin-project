@@ -25,9 +25,10 @@ export function PageHeader({ title, description, actions, refresh, children, tit
   children?: React.ReactNode
 }) {
   return (
-    <header className="mb-5 space-y-4">
+    <header className="mb-5 space-y-4 [[class*=space-y-]>&]:mb-0">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
+        {/* basis-64 + flex-1: длинное описание переносится, а не сталкивает «Обновить» под заголовок */}
+        <div className="min-w-0 flex-1 basis-64">
           <h1 className="text-2xl font-semibold tracking-tight" data-testid={titleTestid}>
             {title}
           </h1>
