@@ -11,6 +11,7 @@ import { FormError } from '@/components/AuthForm'
 import { CheckOption, FilterBar, FilterButton, FilterField, SearchBox } from '@/components/filters'
 import { PriceSettingsForm } from '@/components/price-calc'
 import { PricesTabs } from '@/components/prices-tabs'
+import { PageHeader } from '@/components/ui'
 import { ProductPanel } from '@/components/product-panel'
 import { Badge, pctText, rub } from '@/components/reports'
 import { SortTh as TableSortTh } from '@/components/table'
@@ -139,17 +140,20 @@ function Prices() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Цены</h1>
-        <p className="mt-1 text-sm text-muted">
-          Минимальная цена — без прибыли и без убытка, целевая — с вашей маржой. Нажмите на товар — расчёт по шагам, «а если поставить
-          …» и изменение цены в Ozon; многих сразу —{' '}
-          <Link href="/dashboard/products/prices/bulk" className="text-accent hover:underline" data-testid="bulk-link">
-            Цены списком →
-          </Link>
-        </p>
-      </div>
-      <PricesTabs />
+      <PageHeader
+        title="Цены"
+        description={
+          <>
+            Минимальная цена — без прибыли и без убытка, целевая — с вашей маржой. Нажмите на товар — расчёт по шагам, «а если поставить
+            …» и изменение цены в Ozon; многих сразу —{' '}
+            <Link href="/dashboard/products/prices/bulk" className="text-accent hover:underline" data-testid="bulk-link">
+              Цены списком →
+            </Link>
+          </>
+        }
+      >
+        <PricesTabs />
+      </PageHeader>
       <FormError message={error} />
 
       {data && (

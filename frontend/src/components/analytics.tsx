@@ -21,7 +21,8 @@ import {
   rangeLabel,
   selectClass,
 } from '@/components/filters'
-import { UpdatedAt } from '@/components/sync'
+import { SyncRefresh } from '@/components/sync'
+import { PageRefresh } from '@/components/ui'
 import { useDismiss } from '@/hooks/useDismiss'
 import {
   type AnalyticsFilter,
@@ -186,11 +187,13 @@ function ProductPicker({ value, onChange }: { value: string | null; onChange: (i
 
 /** Общие фильтры аналитики (правка 11.11.2026): снаружи — товар (артикул, название, штрихкод) и период одной кнопкой,
  * остальное — категория, детализация, сравнение — за кнопкой «Фильтры». kinds — какие данные показывает страница: по ним
- * «Обновлено …» (кнопка «Синхронизация»). */
+ * «Обновлено … · Обновить» в шапке страницы (`SyncRefresh` через `PageRefresh`, правка 28.11.2026); refresh={false} — у
+ * страницы своя кнопка. */
 export function AnalyticsFilters({
   value,
   onChange,
   kinds = ['finance', 'postings', 'products'],
+  refresh = true,
   showCompare = true,
   showProduct = true,
   showCategory = true,
@@ -202,6 +205,7 @@ export function AnalyticsFilters({
   value: AnalyticsFilter
   onChange: (patch: Partial<AnalyticsFilter>) => void
   kinds?: string[]
+  refresh?: boolean
   showCompare?: boolean
   /** ABC — итог за период, детализация по дням не нужна. */
   showGranularity?: boolean
@@ -233,10 +237,14 @@ export function AnalyticsFilters({
   const hasPanel = showCategory || showGranularity || showCompare || !!extra
   return (
     <section className="space-y-2" data-testid="analytics-filters">
+      {refresh && (
+        <PageRefresh>
+          <SyncRefresh kinds={kinds} />
+        </PageRefresh>
+      )}
       <FilterBar
         end={
           <>
-            <UpdatedAt kinds={kinds} />
             {hasPanel && (
               <FilterButton
                 count={count}

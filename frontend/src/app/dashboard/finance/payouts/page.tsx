@@ -278,6 +278,7 @@ function PayoutsView() {
           showCategory={false}
           showGranularity={false}
           showCompare={false}
+          refresh={false}
           kinds={['balance', 'finance', 'bank']}
         />
         {settlement === null ? (

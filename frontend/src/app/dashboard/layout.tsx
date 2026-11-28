@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react'
 import { AppHeader } from '@/components/AppHeader'
 import { ReturnTracker, ScrollTopButton, StickyScrollbar } from '@/components/page-tools'
 import { StoreBar } from '@/components/StoreSwitcher'
+import { DATA_UPDATED } from '@/components/sync'
 import { useAuth } from '@/contexts/AuthContext'
 import { StoreProvider } from '@/contexts/StoreContext'
 
@@ -15,6 +16,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const router = useRouter()
   const pathname = usePathname()
   const [leaving, setLeaving] = useState(false)
+  // «Обновить» раздела (SyncRefresh): свежие данные загрузились — открыть страницу заново, фильтры остаются в адресе
+  const [rev, setRev] = useState(0)
+  useEffect(() => {
+    const on = () => setRev((r) => r + 1)
+    window.addEventListener(DATA_UPDATED, on)
+    return () => window.removeEventListener(DATA_UPDATED, on)
+  }, [])
 
   // Cookie есть, но сессию восстановить не удалось (токен отозван/истёк) — на вход
   useEffect(() => {
@@ -49,7 +57,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </Link>
           </div>
         )}
-        <div className="p-4 md:p-6" data-page-root>
+        <div className="p-4 md:p-6" data-page-root key={rev}>
           {children}
         </div>
         {/* общие для всех страниц (правка владельца 16.11.2026): «Вернуться наверх» и ползунок таблиц внизу экрана;

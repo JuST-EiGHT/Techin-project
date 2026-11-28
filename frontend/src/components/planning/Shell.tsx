@@ -10,6 +10,8 @@ import { FormError } from '@/components/AuthForm'
 import type { Account, Category, PlanningState, TemplateCategory } from '@/components/planning/types'
 import { Wizard } from '@/components/planning/Wizard'
 import { rub } from '@/components/reports'
+import { SyncRefresh } from '@/components/sync'
+import { PageHeader } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { NAV } from '@/lib/nav'
 
@@ -151,16 +153,20 @@ export function PlanningShell({ section, children }: { section: keyof typeof INT
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">{section}</h1>
-        <p className="mt-1 text-sm text-muted">
-          {INTRO[section]} Это не P&amp;L — прибыль по начислениям Ozon в{' '}
-          <Link href="/dashboard/finance/pnl" className="text-accent hover:underline">
-            «Финансах»
-          </Link>
-          .
-        </p>
-      </div>
+      <PageHeader
+        title={section}
+        description={
+          <>
+            {INTRO[section]} Это не P&amp;L — прибыль по начислениям Ozon в{' '}
+            <Link href="/dashboard/finance/pnl" className="text-accent hover:underline">
+              «Финансах»
+            </Link>
+            .
+          </>
+        }
+        // банк по API и баланс Ozon (выплаты в прогнозе) — то, что здесь загружается само (правка 28.11.2026)
+        refresh={state?.enabled ? <SyncRefresh kinds={section === 'Операции' ? ['bank'] : ['balance', 'bank']} /> : undefined}
+      />
       <FormError message={error} />
       {state === null && !error && <p className="text-sm text-muted">Загрузка…</p>}
       {state && !state.enabled &&

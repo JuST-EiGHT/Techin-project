@@ -8,6 +8,7 @@ import { Suspense, useState } from 'react'
 import { AbcDistribution, AbcGroups, AbcMatrix, AbcTable, CRITERIA, type Criterion, useAbc } from '@/components/abc-analytics'
 import { AnalyticsFilters, AnalyticsTabs, MetricsState, useAnalyticsFilter } from '@/components/analytics'
 import { ChipOptions, FilterField } from '@/components/filters'
+import { PageHeader } from '@/components/ui'
 
 export default function AbcPage() {
   return (
@@ -38,13 +39,9 @@ function Abc() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Аналитика</h1>
-        <p className="mt-1 text-sm text-muted">
-          Какие товары приносят основную часть выручки, прибыли или продаж — группы A, B и C — и как они менялись.
-        </p>
-      </div>
-      <AnalyticsTabs />
+      <PageHeader title="Аналитика" description={<>Какие товары приносят основную часть выручки, прибыли или продаж — группы A, B и C — и как они менялись.</>}>
+        <AnalyticsTabs />
+      </PageHeader>
       <AnalyticsFilters
         value={filter}
         onChange={(patch) => {

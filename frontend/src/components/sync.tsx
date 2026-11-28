@@ -1,7 +1,7 @@
 'use client'
 // Кнопка «Синхронизация» в шапке (шаг 10.2): состояние одним значком — всё свежее / идёт загрузка / есть ошибка; по нажатию —
 // окно по видам данных текущего магазина: когда обновлено, идёт ли сейчас, что не так и что сделать, «Обновить» по одному и
-// «Обновить всё». UpdatedAt — общий «Обновлено …» для разделов (Аналитика 10.7, «Требует внимания» 10.5).
+// «Обновить всё». В разделах — «Обновлено … · Обновить»: RefreshData (один вид данных) и SyncRefresh (несколько).
 import { AlertTriangle, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -79,37 +79,6 @@ function summary(s: SyncStatus): string {
 }
 
 /** «Обновлено 5 минут назад» — самые старые из данных kinds (без kinds — все виды). Нажатие открывает окно синхронизации. */
-export function UpdatedAt({ kinds, className = '' }: { kinds?: string[]; className?: string }) {
-  const s = useSyncStatus()
-  useTick()
-  if (!s || s.kinds.length === 0) return null
-  const f = freshness(s, kinds)
-  if (f.kinds.length === 0) return null
-  const failed = f.kinds.filter((k) => k.state === 'error')
-  const running = f.kinds.some((k) => k.running)
-  const text = running
-    ? 'Данные загружаются…'
-    : failed.length
-      ? `Ошибка загрузки: ${titles(failed)}`
-      : f.never
-        ? 'Данные ещё не загружались'
-        : f.at
-          ? `Обновлено ${timeAgo(f.at)}`
-          : ''
-  return (
-    <button
-      type="button"
-      onClick={openSyncPanel}
-      title="Синхронизация: когда обновлены данные и что сделать"
-      className={`inline-flex items-center gap-1.5 text-xs hover:underline ${failed.length ? 'text-bad' : 'text-muted'} ${className}`}
-      data-testid="updated-at"
-    >
-      <span className={`h-1.5 w-1.5 rounded-full ${running ? 'bg-accent' : failed.length ? 'bg-bad' : f.never ? 'bg-warn' : 'bg-ok'}`} aria-hidden />
-      {text}
-    </button>
-  )
-}
-
 function KindRow({ k, onRefresh, onClose, busy }: { k: SyncKind; onRefresh: () => void; onClose: () => void; busy: boolean }) {
   const recent = isRecent(k)
   return (
@@ -328,7 +297,7 @@ export function SyncButton() {
  * (`PageHeader` → `refresh` или `PageRefresh` из вкладки), точка состояния, «Обновлено … назад» и кнопка «↻ Обновить».
  * Что именно загрузится — в подсказке кнопки (`what`).
  */
-export function RefreshData({ at, running, onRefresh, disabled, failed, what, testid, textTestid }: {
+export function RefreshData({ at, running, onRefresh, disabled, failed, what, hint, testid, textTestid }: {
   /** Когда данные раздела последний раз загрузились; null — ещё не загружались. */
   at: string | null | undefined
   running: boolean
@@ -338,6 +307,8 @@ export function RefreshData({ at, running, onRefresh, disabled, failed, what, te
   failed?: boolean
   /** «акции», «остатки», «начисления за 01.11 – 27.11» — для подсказки кнопки. */
   what: string
+  /** Почему кнопка недоступна («снова можно через 12 мин») — вместо подсказки «Загрузить …». */
+  hint?: string
   testid?: string
   textTestid?: string
 }) {
@@ -354,13 +325,82 @@ export function RefreshData({ at, running, onRefresh, disabled, failed, what, te
         type="button"
         onClick={onRefresh}
         disabled={running || disabled}
-        title={`Загрузить свежие данные из Ozon: ${what}`}
+        title={hint ?? `Загрузить свежие данные из Ozon: ${what}`}
         className={buttonClass('secondary', 'sm')}
         data-testid={testid}
       >
         <RefreshCw className={`h-3.5 w-3.5 ${running ? 'animate-spin' : ''}`} aria-hidden />
         Обновить
       </button>
+    </span>
+  )
+}
+
+/** Загрузка, начатая кнопкой раздела, закончилась — макет страниц (`app/dashboard/layout.tsx`) открывает страницу заново,
+ *  чтобы цифры взялись из свежих данных (фильтры — в адресе, не теряются). */
+export const DATA_UPDATED = 'section-data-updated'
+
+/** «Обновить» раздела, собранного из нескольких видов данных (аналитика, главная, финансы, цены, планирование — правка
+ *  28.11.2026): «Обновлено …» — по самым старым из kinds, кнопка ставит в очередь их все (`/sync/all`), что загружается
+ *  или обновлено только что — пропускает. Без ключа Ozon и без этих видов у магазина — ничего (как у остальных страниц). */
+export function SyncRefresh({ kinds, testid = 'section-refresh' }: { kinds: string[]; testid?: string }) {
+  const s = useSyncStatus()
+  const [starting, setStarting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useTick()
+  // без ключа Ozon — только банк (в «Операциях» и «Планировании»), данные Ozon сами не загружаются
+  const names = s && !s.has_active_key ? kinds.filter((k) => k === 'bank') : kinds
+  const f = s ? freshness(s, names) : null
+  const busy = !!f?.kinds.some((k) => k.running)
+  // своя загрузка: поставили в очередь → пошла → закончилась — страница перечитывает данные
+  const waiting = useRef(false)
+  const seenBusy = useRef(false)
+  useEffect(() => {
+    if (!waiting.current) return
+    if (busy) seenBusy.current = true
+    else if (seenBusy.current) {
+      waiting.current = false
+      seenBusy.current = false
+      window.dispatchEvent(new Event(DATA_UPDATED))
+    }
+  }, [busy])
+  if (!s || !f || f.kinds.length === 0) return null
+  const running = starting || busy
+  const ready = f.kinds.filter((k) => k.can_refresh && !k.running && !isRecent(k))
+  const soon = f.kinds
+    .filter(isRecent)
+    .map((k) => k.recent_until as string)
+    .sort()[0]
+  async function refresh() {
+    setStarting(true)
+    setError(null)
+    try {
+      const res = await syncAll(ready.map((k) => k.kind))
+      waiting.current = res.items.some((i) => i.result === 'queued' || i.result === 'running')
+      seenBusy.current = false
+    } catch (e) {
+      setError(errorMessage(e))
+    } finally {
+      setStarting(false)
+    }
+  }
+  return (
+    <span className="inline-flex flex-col items-end gap-1">
+      <RefreshData
+        at={f.never ? null : f.at}
+        running={running}
+        onRefresh={refresh}
+        disabled={ready.length === 0}
+        failed={f.kinds.some((k) => k.state === 'error')}
+        what={titles(f.kinds)}
+        hint={ready.length === 0 && soon && !running ? `Данные только что обновлены — снова можно через ${minutesLeft(soon)}` : undefined}
+        testid={testid}
+      />
+      {error && (
+        <span className="text-xs text-bad" role="alert">
+          {error}
+        </span>
+      )}
     </span>
   )
 }

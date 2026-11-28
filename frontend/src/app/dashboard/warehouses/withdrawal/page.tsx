@@ -12,6 +12,8 @@ import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
 import { ChipOptions, FilterBar, FilterButton, FilterField, SearchBox, selectClass } from '@/components/filters'
 import { fmtDateTime, fmtDay, rub } from '@/components/reports'
+import { SyncRefresh } from '@/components/sync'
+import { PageHeader } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { type StockProduct, type Thresholds, num, perDay, productHref } from '@/lib/stocks'
@@ -228,11 +230,13 @@ export default function WithdrawalPage() {
     <div className="mx-auto max-w-5xl space-y-5">
       <div>
         <BackLink href="/dashboard/warehouses" label="Склады и остатки" testid="withdrawal-back" className="inline-block text-sm text-accent hover:underline" />
-        <h1 className="mt-1 text-2xl font-semibold">На вывоз</h1>
-        <p className="mt-1 text-sm text-muted">
-          Товары, которых на складах Ozon больше, чем продастся, — что, из какого кластера и склада и сколько забрать, чтобы
-          не платить за хранение и вернуть деньги в оборот. Сначала — дольше всего не продававшиеся.
-        </p>
+        <div className="mt-1">
+          <PageHeader
+            title="На вывоз"
+            description="Товары, которых на складах Ozon больше, чем продастся, — что, из какого кластера и склада и сколько забрать, чтобы не платить за хранение и вернуть деньги в оборот. Сначала — дольше всего не продававшиеся."
+            refresh={<SyncRefresh kinds={['stocks', 'finance']} />}
+          />
+        </div>
       </div>
 
       <FormError message={error} />

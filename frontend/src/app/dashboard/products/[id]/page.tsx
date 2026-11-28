@@ -108,16 +108,20 @@ function ProductPage() {
                   {item.barcode && <Copyable prefix="ШК" value={item.barcode} label="штрихкод" testid="copy-barcode" />}
                 </div>
               </div>
-              {!item.is_archived && (
-                <button
-                  type="button"
-                  onClick={() => setChanging(true)}
-                  className="ml-auto rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent hover:opacity-90"
-                  data-testid="product-change-price"
-                >
-                  Изменить цену
-                </button>
-              )}
+              <div className="ml-auto flex flex-wrap items-center gap-2">
+                {!item.is_archived && (
+                  <button
+                    type="button"
+                    onClick={() => setChanging(true)}
+                    className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-on-accent hover:opacity-90"
+                    data-testid="product-change-price"
+                  >
+                    Изменить цену
+                  </button>
+                )}
+                {/* «Обновить» — то же место, что в PageHeader: фильтр ставит сюда SyncRefresh */}
+                <span className="flex items-center empty:hidden" data-page-refresh />
+              </div>
             </div>
             <IdLine data={data.detail} />
             <ProblemList flags={item.flags} />
