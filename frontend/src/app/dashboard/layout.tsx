@@ -5,7 +5,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
 import { AppHeader } from '@/components/AppHeader'
-import { ScrollTopButton, StickyScrollbar } from '@/components/page-tools'
+import { ReturnTracker, ScrollTopButton, StickyScrollbar } from '@/components/page-tools'
 import { StoreBar } from '@/components/StoreSwitcher'
 import { DATA_UPDATED } from '@/components/sync'
 import { useAuth } from '@/contexts/AuthContext'
@@ -42,8 +42,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <StoreProvider>
       <div className="min-h-screen">
-        <AppHeader onLogout={onLogout} leaving={leaving} />
-        <StoreBar />
+        {/* меню: переход отсюда — не смежный, «назад» и фильтры прошлой страницы не запоминаются (lib/return-to.ts) */}
+        <div data-nav-menu>
+          <AppHeader onLogout={onLogout} leaving={leaving} />
+          <StoreBar />
+        </div>
         {user.deletion_due_at && (
           // удаление аккаунта запрошено (шаг 10.26) — до срока напоминаем на каждой странице, отменить — в профиле
           <div className="border-b border-bad/40 bg-bad/10 px-4 py-2 text-sm md:px-6" data-testid="deletion-banner">
@@ -57,9 +60,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="p-4 md:p-6" data-page-root key={rev}>
           {children}
         </div>
-        {/* общие для всех страниц (правка владельца 16.11.2026): «Вернуться наверх» и ползунок таблиц внизу экрана */}
+        {/* общие для всех страниц (правка владельца 16.11.2026): «Вернуться наверх» и ползунок таблиц внизу экрана;
+            возврат туда, откуда пришли, с фильтрами и прокруткой (28.11.2026) */}
         <ScrollTopButton />
         <StickyScrollbar />
+        <ReturnTracker />
       </div>
     </StoreProvider>
   )

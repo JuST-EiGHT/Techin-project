@@ -16,6 +16,7 @@ import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { marginTone } from '@/lib/products'
 import { useCostLabel, useLowMargin } from '@/lib/settings'
+import { useReturnState } from '@/lib/return-to'
 
 export type ProductRow = {
   offer_id: string
@@ -143,13 +144,13 @@ export function ProductsView({
 }) {
   const costLabel = useCostLabel()
   const low = useLowMargin()
-  const [quick, setQuick] = useState<Quick>('all')
-  const [unit, setUnit] = useState(false) // «На 1 шт.» — юнит-экономика
-  const [sort, setSort] = useState<Sort>('revenue')
-  const [order, setOrder] = useState<'asc' | 'desc'>('desc')
-  const [searchText, setSearchText] = useState('')
-  const [search, setSearch] = useState('')
-  const [offset, setOffset] = useState(0)
+  const [quick, setQuick] = useReturnState<Quick>('pnlProducts.quick', 'all')
+  const [unit, setUnit] = useReturnState('pnlProducts.unit', false) // «На 1 шт.» — юнит-экономика
+  const [sort, setSort] = useReturnState<Sort>('pnlProducts.sort', 'revenue')
+  const [order, setOrder] = useReturnState<'asc' | 'desc'>('pnlProducts.order', 'desc')
+  const [searchText, setSearchText] = useReturnState('pnlProducts.searchText', '')
+  const [search, setSearch] = useReturnState('pnlProducts.search', '')
+  const [offset, setOffset] = useReturnState('pnlProducts.offset', 0)
   const [data, setData] = useState<ProductsPage | null>(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -158,12 +159,14 @@ export function ProductsView({
   const key = JSON.stringify(query)
 
   useEffect(() => {
+    const next = searchText.trim()
+    if (next === search) return // уже применён — в том числе вернулись на страницу с тем же поиском и страницей списка
     const t = setTimeout(() => {
-      setSearch(searchText.trim())
+      setSearch(next)
       setOffset(0)
     }, 350)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, search])
 
   useEffect(() => {
     const id = ++seq.current

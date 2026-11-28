@@ -4,6 +4,7 @@ import axios from 'axios'
 import Link from 'next/link'
 import { useRef, useState } from 'react'
 
+import { BackLink } from '@/components/back-link'
 import { FormError } from '@/components/AuthForm'
 import {
   ByTypeTable,
@@ -82,9 +83,7 @@ export default function UploadReportPage() {
     <div className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-wrap items-center gap-4">
         <h1 className="text-2xl font-semibold">Загрузка отчёта</h1>
-        <Link href="/dashboard/analytics/reports" className="ml-auto text-sm text-muted hover:text-fg">
-          ← Все отчёты
-        </Link>
+        <BackLink href="/dashboard/analytics/reports" label="Все отчёты" className="ml-auto text-sm text-muted hover:text-fg" />
       </div>
 
       <div

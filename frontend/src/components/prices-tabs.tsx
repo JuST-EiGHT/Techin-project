@@ -24,7 +24,7 @@ export function PricesTabs() {
       <PageRefresh>
         <SyncRefresh kinds={['products']} />
       </PageRefresh>
-      <nav ref={nav} className="flex flex-wrap gap-x-1 border-b border-line" aria-label="Цены" data-testid="prices-tabs">
+      <nav ref={nav} className="flex flex-wrap gap-x-1 border-b border-line" aria-label="Цены" data-testid="prices-tabs" data-nav-menu>
         {tabs.map((t) => {
           const active = pathname === t.href
           return (

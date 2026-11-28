@@ -16,6 +16,7 @@ import { SortTh, sortRows } from '@/components/table'
 import { type AnalyticsFilter, METRICS, type MetricKey, type Metrics, formatMetric } from '@/lib/analytics'
 import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
+import { useReturnState } from '@/lib/return-to'
 
 type Ref = { id: string | null; offer_id: string; name: string | null; sku?: string | null; barcode?: string | null }
 export type SalesRow = {
@@ -275,9 +276,9 @@ export function SalesTable({ table, filter, onPick }: {
   /** Найден один товар — показать его на карточках и графике страницы (общий фильтр товара). */
   onPick?: (id: string) => void
 }) {
-  const [search, setSearch] = useState('')
-  const [quick, setQuick] = useState<Quick>('all')
-  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'revenue', desc: true })
+  const [search, setSearch] = useReturnState('salesTable.search', '')
+  const [quick, setQuick] = useReturnState<Quick>('salesTable.quick', 'all')
+  const [sort, setSort] = useReturnState<{ key: SortKey; desc: boolean }>('salesTable.sort', { key: 'revenue', desc: true })
   const [error, setError] = useState<string | null>(null)
   const counts: Record<Quick, number> = {
     all: table.items.length,

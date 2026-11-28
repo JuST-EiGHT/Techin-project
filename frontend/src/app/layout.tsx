@@ -2,6 +2,7 @@
 import '@fontsource-variable/inter'
 import './globals.css'
 
+import ReturnInit from '@/components/return-init'
 import SentryInit from '@/components/SentryInit'
 import { AuthProvider } from '@/contexts/AuthContext'
 import { ThemeProvider } from '@/contexts/ThemeContext'
@@ -18,6 +19,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <SentryInit />
+        <ReturnInit />
         <AuthProvider>
           <ThemeProvider>{children}</ThemeProvider>
         </AuthProvider>

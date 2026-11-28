@@ -7,6 +7,7 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 
+import { BackLink } from '@/components/back-link'
 import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
 import { ChipOptions, FilterBar, FilterButton, FilterField, SearchBox, selectClass } from '@/components/filters'
@@ -17,6 +18,7 @@ import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import { type StockProduct, type Thresholds, num, perDay, productHref } from '@/lib/stocks'
 import { type SortDir, type SortState, type SortValue, SortTh, sortRows, useSort } from '@/components/table'
+import { useReturnState } from '@/lib/return-to'
 
 type Params = { total: number | null; keep_idle: number; keep_selling: number; excluded: string[] }
 
@@ -227,9 +229,7 @@ export default function WithdrawalPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       <div>
-        <Link href="/dashboard/warehouses" className="text-sm text-accent hover:underline">
-          ← Склады и остатки
-        </Link>
+        <BackLink href="/dashboard/warehouses" label="Склады и остатки" testid="withdrawal-back" className="inline-block text-sm text-accent hover:underline" />
         <div className="mt-1">
           <PageHeader
             title="На вывоз"
@@ -379,8 +379,8 @@ function Result({
   onView: (next: Partial<View>) => void
   onDecide: (it: Item, d: DecisionKey) => void
 }) {
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<SortState<WithdrawalKey>>(null)
+  const [search, setSearch] = useReturnState('withdrawal.search', '')
+  const [sort, setSort] = useReturnState<SortState<WithdrawalKey>>('withdrawal.sort', null)
   const th = (key: WithdrawalKey) => ({ active: sort?.key === key ? sort.dir : null, onSort: (dir: SortDir | null) => setSort(dir ? { key, dir } : null) })
   if (!data.stocks_known)
     return (

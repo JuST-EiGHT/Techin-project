@@ -17,6 +17,7 @@ import { RefreshData } from '@/components/sync'
 import { api, errorMessage } from '@/lib/api'
 import { MARGIN_TEXT, fmtDate, type AutoAddedResponse, type AutoAddedRow, type Promotion } from '@/lib/promotions'
 import { SortTh, num, useSort } from '@/components/table'
+import { useReturnState } from '@/lib/return-to'
 
 type SyncStatus = {
   has_active_key: boolean
@@ -121,7 +122,7 @@ function Promotions() {
   const ended = (p: Promotion) => Boolean(p.date_to && p.date_to.slice(0, 10) < today)
   const showParam = params.get('show')
   const show: Show = SHOWS.includes(showParam as Show) ? (showParam as Show) : 'available'
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useReturnState('promotions.search', '')
   const counts: Record<Show, number> = {
     available: promotions?.filter((p) => !ended(p)).length ?? 0,
     participating: promotions?.filter((p) => !ended(p) && p.is_participating).length ?? 0,

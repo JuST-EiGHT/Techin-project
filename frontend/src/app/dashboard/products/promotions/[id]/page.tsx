@@ -7,6 +7,7 @@ import Link from 'next/link'
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useState } from 'react'
 
+import { BackLink } from '@/components/back-link'
 import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
 import { PromoActionModal } from '@/components/promo-action'
@@ -30,6 +31,7 @@ import {
 } from '@/lib/promotions'
 import { useLowMargin } from '@/lib/settings'
 import { type SortDir, type SortState, type SortValue, SortTh, num, sortRows } from '@/components/table'
+import { useReturnState } from '@/lib/return-to'
 
 type PromoSort = 'offer' | 'price' | 'other' | 'breakeven' | 'min' | 'stock' | 'margin'
 // значение колонки для сортировки; у кандидата цена — цена входа (как в таблице и Excel)
@@ -65,8 +67,8 @@ function PromotionPage() {
   const [action, setAction] = useState<{ row: PromoProductRow; mode: 'join' | 'leave' } | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<SortState<PromoSort>>(null)
+  const [search, setSearch] = useReturnState('promo.search', '')
+  const [sort, setSort] = useReturnState<SortState<PromoSort>>('promo.sort', null)
   const th = (key: PromoSort) => ({ active: sort?.key === key ? sort.dir : null, onSort: (dir: SortDir | null) => setSort(dir ? { key, dir } : null) })
 
   async function exportXlsx() {
@@ -114,9 +116,7 @@ function PromotionPage() {
   const avg = p.avg_margin === null ? undefined : Number(p.avg_margin) < 0 ? 'bad' : Number(p.avg_margin) < 10 ? undefined : 'ok'
   return (
     <div className="mx-auto max-w-7xl">
-      <Link href="/dashboard/products/promotions" className="text-sm text-muted hover:text-accent">
-        ← Акции
-      </Link>
+      <BackLink href="/dashboard/products/promotions" label="Акции" testid="promo-back" />
       {/* 10.27c — как страница акции в Ozon: заголовок с датами, сводка, вкладки со счётчиками, поиск, таблица */}
       <div className="mt-2">
         <PageHeader

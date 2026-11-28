@@ -3,11 +3,14 @@
 // Общие помощники страницы (правка владельца 16.11.2026) — стоят один раз в `app/dashboard/layout.tsx` и работают на
 // всех страницах сами, страницы о них ничего не знают:
 // - «Вернуться наверх» — после прокрутки вниз, по центру вверху экрана, как в кабинете Ozon;
+// - возврат туда, откуда пришли (28.11.2026): `ReturnTracker`, логика — lib/return-to.ts;
 // - ползунок прокрутки вбок для широких таблиц — прижат к низу экрана, пока таблица на экране, а её собственный
 //   ползунок (внизу таблицы) ещё ниже экрана. Шириной ровно в таблицу; появляется, когда видна шапка таблицы и хотя
 //   бы немного строк; у конца таблицы прячется — дальше виден её собственный.
 import { ArrowUp } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { useReturnTracker } from '@/lib/return-to'
 
 /** Корень содержимого страницы (`data-page-root` в `app/dashboard/layout.tsx`): таблицы ищем внутри него. */
 const PAGE_ROOT_ATTR = 'data-page-root'
@@ -244,4 +247,10 @@ export function StickyScrollbar() {
       />
     </div>
   )
+}
+
+/** Смежные переходы: откуда пришли, фильтры и прокрутка — для «назад» (lib/return-to.ts). */
+export function ReturnTracker() {
+  useReturnTracker()
+  return null
 }

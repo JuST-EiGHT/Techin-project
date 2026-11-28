@@ -25,6 +25,7 @@ import { saveFile } from '@/lib/download'
 import { saveSettings } from '@/lib/settings'
 import { num, perDay, productHref } from '@/lib/stocks'
 import { type SortDir, type SortState, type SortValue, SortTh, num as sortNum, sortRows } from '@/components/table'
+import { useReturnState } from '@/lib/return-to'
 import {
   GRADE_TEXT,
   KIND,
@@ -966,9 +967,14 @@ function Grouped({ data, view, show, onView, onShow, lead, picked, onToggle, onQ
   onQty: (item: SupplyItem, qty: string) => void
   onSupply: (items: SupplyItem[]) => Promise<void>
 }) {
-  const [open, setOpen] = useState<Set<string>>(new Set())
-  const [sort, setSort] = useState<SortState<SupplySort>>(null)
-  useEffect(() => setOpen(new Set()), [view])
+  // раскрытые группы — и после возврата со страницы товара (lib/return-to.ts); другой вид — заново
+  const [open, setOpen] = useReturnState<Set<string>>('supplyTable.open', () => new Set())
+  const [sort, setSort] = useReturnState<SortState<SupplySort>>('supplyTable.sort', null)
+  const shownView = useRef(view)
+  useEffect(() => {
+    if (shownView.current !== view) setOpen(new Set())
+    shownView.current = view
+  }, [view, setOpen])
   const th = (key: SupplySort) => ({ active: sort?.key === key ? sort.dir : null, onSort: (dir: SortDir | null) => setSort(dir ? { key, dir } : null) })
   const all = [...data.items, ...data.rest]
   const counts: Record<SupplyShow, number> = {

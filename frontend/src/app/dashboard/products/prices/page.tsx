@@ -19,6 +19,7 @@ import { api, errorMessage } from '@/lib/api'
 import { PRICE_FILTERS, type PriceFilter, type PriceRow, type PricesPage, type Suggestion, type Suggestions } from '@/lib/pricing'
 import { marginTone } from '@/lib/products'
 import { useLowMargin, useOnPriceSettingsChange } from '@/lib/settings'
+import { useReturnState } from '@/lib/return-to'
 
 type Sort = 'offer_id' | 'price' | 'min_price' | 'target_price' | 'margin' | 'promo_margin'
 
@@ -57,11 +58,11 @@ function Prices() {
     [params, pathname, router],
   )
 
-  const [searchText, setSearchText] = useState('')
-  const [search, setSearch] = useState('')
-  const [sort, setSort] = useState<Sort>('offer_id')
-  const [order, setOrder] = useState<'asc' | 'desc'>('asc')
-  const [offset, setOffset] = useState(0)
+  const [searchText, setSearchText] = useReturnState('prices.searchText', '')
+  const [search, setSearch] = useReturnState('prices.search', '')
+  const [sort, setSort] = useReturnState<Sort>('prices.sort', 'offer_id')
+  const [order, setOrder] = useReturnState<'asc' | 'desc'>('prices.order', 'asc')
+  const [offset, setOffset] = useReturnState('prices.offset', 0)
   const [data, setData] = useState<PricesPage | null>(null)
   const [tips, setTips] = useState<Suggestions | null>(null)
   const [busy, setBusy] = useState(true)
@@ -72,12 +73,14 @@ function Prices() {
   const filterKey = filters.join(',')
 
   useEffect(() => {
+    const next = searchText.trim()
+    if (next === search) return // уже применён — в том числе вернулись на страницу с тем же поиском и страницей списка
     const t = setTimeout(() => {
-      setSearch(searchText.trim())
+      setSearch(next)
       setOffset(0)
     }, 300)
     return () => clearTimeout(t)
-  }, [searchText])
+  }, [searchText, search])
 
   useEffect(() => {
     const id = ++seq.current

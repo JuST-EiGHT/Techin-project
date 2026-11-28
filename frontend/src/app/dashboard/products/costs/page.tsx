@@ -16,6 +16,7 @@ import { api, errorMessage } from '@/lib/api'
 import { VAT_OPTIONS, costPath, since, toNumber, vatText } from '@/lib/costs'
 import { downloadCostErrors, type TemplateFormat } from '@/lib/download'
 import { SortTh, num, useSort } from '@/components/table'
+import { useReturnState } from '@/lib/return-to'
 
 type CostRow = {
   offer_id: string
@@ -447,9 +448,9 @@ function ImportPanel({ allCount, missingCount, onDone, onAliases }: { allCount: 
 
 export default function CostsPage() {
   const [page, setPage] = useState<CostsPage | null>(null)
-  const [missingOnly, setMissingOnly] = useState(false)
-  const [search, setSearch] = useState('')
-  const [query, setQuery] = useState('')
+  const [missingOnly, setMissingOnly] = useReturnState('costs.missingOnly', false)
+  const [search, setSearch] = useReturnState('costs.search', '')
+  const [query, setQuery] = useReturnState('costs.query', '')
   const [error, setError] = useState<string | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   const [historyOf, setHistoryOf] = useState<string | null>(null)
