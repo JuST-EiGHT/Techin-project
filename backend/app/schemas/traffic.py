@@ -164,3 +164,27 @@ class LinkVersion(BaseModel):
     substitute_code: str | None
     deleted_at: datetime | None
     superseded_at: datetime | None
+
+
+# ---------- отчёты «Внешний трафик» (шаг 11.3, в составе 11.8) ----------
+
+
+class TrafficReportOut(BaseModel):
+    id: uuid.UUID
+    kind: Literal["sources", "orders"]
+    kind_title: str
+    filename: str
+    period_start: date | None
+    period_end: date | None
+    period_from_name: bool
+    has_detail: bool
+    rows_count: int
+    warnings: list[str]
+    uploaded_at: datetime
+    deleted: bool
+
+
+class TrafficUploadOut(BaseModel):
+    report: TrafficReportOut
+    duplicate: bool  # тот же файл уже загружен — ничего не изменилось
+    message: str
