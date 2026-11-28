@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { FormError } from '@/components/AuthForm'
 import { PricesTabs } from '@/components/prices-tabs'
+import { PageHeader } from '@/components/ui'
 import { Badge, pctText, rub } from '@/components/reports'
 import { api, errorMessage } from '@/lib/api'
 import { downloadPriceErrors, downloadPriceTemplate, type TemplateFormat } from '@/lib/download'
@@ -189,14 +190,17 @@ export default function BulkPrices() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Цены</h1>
-        <p className="mt-1 text-sm text-muted">
-          Поменять цены многих товаров сразу: по стратегии или из Excel. Правила те же, что у одного товара: не больше 20 % за раз,
-          не ниже себестоимости с НДС + 5 %, не чаще раза в час — и ничего не уйдёт в Ozon до подтверждения.
-        </p>
-      </div>
-      <PricesTabs />
+      <PageHeader
+        title="Цены"
+        description={
+          <>
+            Поменять цены многих товаров сразу: по стратегии или из Excel. Правила те же, что у одного товара: не больше 20 % за раз,
+            не ниже себестоимости с НДС + 5 %, не чаще раза в час — и ничего не уйдёт в Ozon до подтверждения.
+          </>
+        }
+      >
+        <PricesTabs />
+      </PageHeader>
 
       <ol className="flex flex-wrap gap-x-4 gap-y-1 text-sm" data-testid="bulk-steps">
         {STEPS.map((title, i) => (

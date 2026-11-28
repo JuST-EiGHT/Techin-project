@@ -8,6 +8,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { FormError } from '@/components/AuthForm'
 import { ChipOptions, DateRangePicker, FilterBar, FilterButton, FilterField, SearchBox, lastDays } from '@/components/filters'
 import { PricesTabs } from '@/components/prices-tabs'
+import { PageHeader } from '@/components/ui'
 import { RollbackModal, signedPct } from '@/components/price-history'
 import { Badge, fmtDateTime, rub } from '@/components/reports'
 import { api, errorMessage } from '@/lib/api'
@@ -110,14 +111,17 @@ function PriceHistory() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Цены</h1>
-        <p className="mt-1 text-sm text-muted">
-          Все изменения цен через сервис — вручную, списком и откаты, в том числе не применённые. Откатить можно изменение не старше 7
-          дней, если цена в Ozon с тех пор не менялась; откат отката не делается.
-        </p>
-      </div>
-      <PricesTabs />
+      <PageHeader
+        title="Цены"
+        description={
+          <>
+            Все изменения цен через сервис — вручную, списком и откаты, в том числе не применённые. Откатить можно изменение не старше 7
+            дней, если цена в Ozon с тех пор не менялась; откат отката не делается.
+          </>
+        }
+      >
+        <PricesTabs />
+      </PageHeader>
 
       {notice && (
         <div className="flex items-start gap-3 rounded-lg bg-ok/10 px-3 py-2 text-sm" role="status" data-testid="history-notice">

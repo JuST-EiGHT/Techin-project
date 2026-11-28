@@ -7,6 +7,7 @@ import { Suspense } from 'react'
 import { AnalyticsFilters, AnalyticsTabs, CoverageNote, MetricsState, useAnalyticsFilter, useMetrics } from '@/components/analytics'
 import { FormError } from '@/components/AuthForm'
 import { EventsList, SalesChart, SalesFigures, SalesTable, useSalesData } from '@/components/sales-analytics'
+import { PageHeader } from '@/components/ui'
 
 export default function SalesAnalyticsPage() {
   return (
@@ -23,13 +24,9 @@ function Sales() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Аналитика</h1>
-        <p className="mt-1 text-sm text-muted">
-          Заказы — когда покупатель оформил, продажи — когда Ozon начислил выручку: за один период они не совпадают.
-        </p>
-      </div>
-      <AnalyticsTabs />
+      <PageHeader title="Аналитика" description={<>Заказы — когда покупатель оформил, продажи — когда Ozon начислил выручку: за один период они не совпадают.</>}>
+        <AnalyticsTabs />
+      </PageHeader>
       <AnalyticsFilters value={filter} onChange={update} kinds={['finance', 'postings', 'products', 'stocks', 'promotions']} />
       <MetricsState error={error} loading={loading} empty={!data} />
       {data && (

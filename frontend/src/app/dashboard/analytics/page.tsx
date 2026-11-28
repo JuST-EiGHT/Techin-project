@@ -7,6 +7,7 @@ import { Suspense, useEffect, useState } from 'react'
 import { LeadersBlock, ReportLinks } from '@/components/analytics-overview'
 import { AnalyticsFilters, AnalyticsTabs, CoverageNote, MetricsState, useAnalyticsFilter, useMetrics } from '@/components/analytics'
 import { DynamicsChart, KeyFigures } from '@/components/home'
+import { PageHeader } from '@/components/ui'
 import { api } from '@/lib/api'
 import { useCostLabel } from '@/lib/settings'
 
@@ -32,11 +33,9 @@ function Overview() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Аналитика</h1>
-        <p className="mt-1 text-sm text-muted">Как идут продажи и прибыль за период и что изменилось к прошлому такому же периоду.</p>
-      </div>
-      <AnalyticsTabs />
+      <PageHeader title="Аналитика" description={<>Как идут продажи и прибыль за период и что изменилось к прошлому такому же периоду.</>}>
+        <AnalyticsTabs />
+      </PageHeader>
       <AnalyticsFilters value={filter} onChange={update} kinds={['finance', 'postings', 'products']} />
       <MetricsState error={error} loading={loading} empty={!data} />
       {data && (

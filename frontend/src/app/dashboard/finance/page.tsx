@@ -14,6 +14,7 @@ import { Card, DynamicsChart, MoneyBlock } from '@/components/home'
 import { PayablesCard } from '@/components/payables'
 import { opsHref } from '@/components/planning/types'
 import { fmtDay, pctText, rub } from '@/components/reports'
+import { PageHeader } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { daysWord } from '@/lib/period'
 import { MARGIN, PROFIT } from '@/lib/profit-terms'
@@ -85,13 +86,7 @@ function Overview() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-semibold">Финансы</h1>
-        <p className="mt-1 text-sm text-muted">
-          Сколько бизнес заработал за период и куда ушли деньги: начисления Ozon, себестоимость, ваши расходы из «Операций» и налог.
-          Сколько денег сейчас на Ozon и на счетах и что впереди.
-        </p>
-      </div>
+      <PageHeader title="Финансы" description={<>Сколько бизнес заработал за период и куда ушли деньги: начисления Ozon, себестоимость, ваши расходы из «Операций» и налог. Сколько денег сейчас на Ozon и на счетах и что впереди.</>} />
       <AnalyticsFilters value={filter} onChange={update} showProduct={false} showCategory={false} showGranularity={false} kinds={['finance', 'balance']} />
       <FormError message={error} />
       {!data && !error && <p className="text-sm text-muted">Загрузка…</p>}
