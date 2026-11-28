@@ -388,6 +388,21 @@ ACTIONS: dict[tuple[str, str], Action] = {
         "Участник убран из реферальной программы", f"{REFERRAL}?tab=deleted", "Реферальная программа"),
     ("POST", f"{P}/referral/participants/{{participant_id}}/restore"): Action(
         "Участник возвращён в реферальную программу", REFERRAL, "Реферальная программа", id_param="participant"),
+    # покупки друзей и награды (шаги 11.8, 11.9); отчёты «Внешний трафик» — в составе 11.8
+    ("POST", f"{P}/traffic/reports"): Action("Загружен отчёт Ozon «Внешний трафик»", f"{REFERRAL}?tab=purchases",
+                                             "Реферальная программа"),
+    ("DELETE", f"{P}/traffic/reports/{{report_id}}"): Action("Скрыт отчёт Ozon «Внешний трафик»",
+                                                            f"{REFERRAL}?tab=purchases", "Реферальная программа"),
+    ("POST", f"{P}/traffic/reports/{{report_id}}/restore"): Action("Возвращён отчёт Ozon «Внешний трафик»",
+                                                                  f"{REFERRAL}?tab=purchases", "Реферальная программа"),
+    ("PUT", f"{P}/referral/reward-rule"): Action("Изменено правило наград реферальной программы",
+                                                 f"{REFERRAL}?tab=codes", "Реферальная программа"),
+    ("POST", f"{P}/referral/actions/{{preview_id}}/apply"): Action("Создана акция с промокодами в Ozon",
+                                                                  f"{REFERRAL}?tab=codes", "Реферальная программа"),
+    ("POST", f"{P}/referral/participants/{{participant_id}}/reward"): Action(
+        "Участнику выдан промокод", REFERRAL, "Реферальная программа", id_param="participant"),
+    ("POST", f"{P}/referral/rewards/{{reward_id}}/sent"): Action("Промокод участнику отмечен отправленным", REFERRAL,
+                                                                "Реферальная программа"),
     ("PUT", f"{P}/discounts/rule"): Action("Изменено правило подсказки по заявкам на скидку",
                                           "/dashboard/products/discounts", "Заявки на скидку"),
 }
@@ -425,6 +440,8 @@ IGNORED: set[tuple[str, str]] = {
     ("POST", f"{P}/traffic/links/build"), ("POST", f"{P}/traffic/links/export"),
     # «Открыть — продлить» у ссылки с диплинком — как «Ок»: служебное, не событие
     ("POST", f"{P}/traffic/links/{{link_id}}/opened"),
+    # предпросмотр акции — расчёт; загрузка промокодов из Ozon — служебное
+    ("POST", f"{P}/referral/actions/preview"), ("POST", f"{P}/referral/actions/{{action_id}}/codes"),
 }
 COSTS_TEMPLATE = f"{P}/costs/{{offer_id:path}}"
 

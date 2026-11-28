@@ -1,6 +1,7 @@
 """Реферальная программа (шаг 11.7): настройки, участники, отметка «отправлено»."""
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -19,7 +20,23 @@ class ProgramOut(BaseModel):
     defaults: bool  # настройки ещё не меняли
 
 
+class RewardRule(BaseModel):
+    every: int  # промокод — за каждые N выкупленных покупок друзей
+    type: Literal["percent", "currency"]
+    value: Decimal
+    defaults: bool
+
+
+class ReportCoverage(BaseModel):
+    """С какого по какой день загружены отчёты Ozon «Внешний трафик» этого вида; нет — null."""
+
+    orders: tuple[date, date] | None
+    sources: tuple[date, date] | None
+
+
 class ReferralSettings(BaseModel):
+    reward: RewardRule | None = None
+    reports: ReportCoverage | None = None
     program: ProgramOut
     utm_prefix: str | None  # префикс магазина (11.1); нет — ссылки не собрать
     campaign: str | None  # utm_campaign программы целиком; нет префикса — null
@@ -77,12 +94,46 @@ class Participant(BaseModel):
     sent: Sent | None
     created_at: datetime
     deleted: bool
+    stats: "FriendStats"
+    rewards: "Rewards"
+
+
+class FriendStats(BaseModel):
+    """Покупки друзей (11.8) — по отчётам Ozon «Внешний трафик»."""
+
+    sessions: int | None  # переходы по ссылке; отчёта «по источникам трафика» нет — null
+    orders: int
+    bought: int  # выкуплены и не возвращены — только они дают награду
+    returned: int
+    waiting: int
+    unverified: int
+    bought_sum: Decimal
+    last_order: date | None
+
+
+class IssuedCode(BaseModel):
+    id: uuid.UUID
+    code: str
+    discount: str
+    valid_until: date
+    issued_at: datetime
+    sent_on: date | None
+    sent_channel: str | None
+
+
+class Rewards(BaseModel):
+    earned: int  # положено по правилу
+    issued: int
+    available: int  # можно выдать сейчас
+    codes: list[IssuedCode]
 
 
 class ParticipantCounts(BaseModel):
     all: int
     new: int
     sent: int
+    bought: int  # у кого друзья выкупили хотя бы раз
+    reward: int  # положена награда, ещё не выдана
     deleted: int
 
 
@@ -99,3 +150,108 @@ class ParticipantEvent(BaseModel):
     sent_on: date | None
     note: str | None
     created_at: datetime
+
+
+class Purchase(BaseModel):
+    """Заказ друга (11.8): строка отчёта «по заказам» с кодом участника и что с ним стало."""
+
+    participant_id: uuid.UUID
+    participant_name: str
+    code: str
+    day: date
+    sku: int | None
+    product_name: str
+    product_id: uuid.UUID | None
+    kind: Literal["session", "window"]
+    qty: int
+    amount: Decimal | None
+    amount_no_promo: Decimal | None
+    order_number: str | None  # как в отчёте Ozon — частично скрыт
+    found_order: str | None  # полный номер, если нашли
+    status: str
+    status_title: str
+    hint: str | None
+
+
+class PurchaseList(BaseModel):
+    items: list[Purchase]
+    total: int
+    counts: dict[str, int]
+
+
+class RuleUpdate(BaseModel):
+    every: int = Field(..., ge=1, le=100)
+    type: Literal["percent", "currency"]
+    value: Decimal = Field(..., gt=0, le=1_000_000, decimal_places=2)
+
+
+class ActionPreviewIn(BaseModel):
+    discount_type: Literal["percent", "currency"]
+    discount_value: Decimal = Field(..., gt=0, le=1_000_000, decimal_places=2)
+    date_start: date | None = None
+    date_end: date | None = None
+    count_codes: int = Field(..., ge=1, le=1000)
+    budget: int | None = Field(None, ge=1, le=100_000_000)
+    title: str | None = Field(None, max_length=256)
+
+
+class ActionProduct(BaseModel):
+    product_id: uuid.UUID
+    offer_id: str
+    name: str | None
+    price: Decimal | None
+    discounted: Decimal | None
+    unit_profit: Decimal | None
+    max_percent: Decimal | None  # до скольки % скидки товар в плюсе
+    reason: str | None = None
+
+
+class ActionPreview(BaseModel):
+    id: uuid.UUID
+    title: str
+    discount_type: str
+    discount_value: Decimal
+    date_start: date
+    date_end: date
+    count_codes: int
+    budget: int
+    products: list[ActionProduct]
+    blocked: list[ActionProduct]
+    ozon_request: dict  # что уйдёт в Ozon — как есть
+    expires_at: datetime
+
+
+class ApplyIn(BaseModel):
+    confirmed: bool = False
+
+
+class ActionRow(BaseModel):
+    id: uuid.UUID
+    status: str
+    status_title: str
+    ozon_action_id: int | None
+    title: str
+    discount_type: str
+    discount_value: Decimal
+    date_start: date
+    date_end: date
+    active: bool
+    count_codes: int
+    budget: int
+    products: int
+    blocked: int
+    error: str | None
+    created_at: datetime
+    codes_loaded_at: datetime | None
+    codes: int
+    issued: int
+    free: int
+
+
+class RewardSentIn(BaseModel):
+    channel: Channel
+    sent_on: date | None = None
+    note: str | None = Field(None, max_length=2000)
+
+
+Participant.model_rebuild()

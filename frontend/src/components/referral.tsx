@@ -2,19 +2,20 @@
 
 // «Продвижение → Реферальная программа» (шаг 11.7, решение владельца 27.11.2026): тем, кто оставил отзыв, — личная
 // ссылка с UTM-метками и кодом участника. Отзывы через API без подписки не видны, а первым при FBO в чате Ozon не
-// написать — участника добавляет продавец, ссылку отправляет сам и отмечает «Отправлено». Покупки друзей — 11.8,
-// награды промокодами — 11.9.
-import { Check, FileSpreadsheet, History, Pencil, Plus, QrCode, RotateCcw, Send, Trash2, Users, X } from 'lucide-react'
+// написать — участника добавляет продавец, ссылку отправляет сам и отмечает «Отправлено». Вкладки «Покупки друзей» (11.8)
+// и «Промокоды» (11.9) — components/referral-rewards.tsx; здесь — у участника «Друзья» и «Награда» с выдачей промокода.
+import { Check, FileSpreadsheet, History, Pencil, Plus, QrCode, RotateCcw, Send, Ticket, Trash2, Users, X } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { CopyText } from '@/components/copy'
+import { CodesTab, PurchasesTab, RewardModal } from '@/components/referral-rewards'
 import { DateRangePicker, FilterButton, FilterField, SearchBox, lastDays, selectClass } from '@/components/filters'
 import { Modal, input } from '@/components/planning/ui'
 import { SortTh, useSort } from '@/components/table'
-import { Field, PrefixForm, QrModal } from '@/components/traffic'
-import { Badge, Button, EmptyState, HelpTip, PageHeader, Panel, QuickTabs, Segmented, Skeleton, Sub, buttonClass } from '@/components/ui'
+import { Field, PrefixForm, QrModal, plural } from '@/components/traffic'
+import { Badge, Button, EmptyState, HelpTip, PageHeader, Panel, QuickTabs, Segmented, Skeleton, Sub, Tabs, buttonClass } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
 import { type Range, todayMsk } from '@/lib/period'
 import {
@@ -426,8 +427,13 @@ const TABS = (c: ParticipantList['counts'] | undefined): { value: ParticipantTab
   { value: 'all', label: 'Все', count: c?.all },
   { value: 'new', label: 'Не отправлены', count: c?.new, tone: 'warn' },
   { value: 'sent', label: 'Отправлены', count: c?.sent },
+  { value: 'bought', label: 'Друзья купили', count: c?.bought },
+  { value: 'reward', label: 'Ждут награды', count: c?.reward, tone: 'warn' },
   { value: 'deleted', label: 'Убранные', count: c?.deleted },
 ]
+
+type Section = 'participants' | 'purchases' | 'codes'
+const SECTIONS: Section[] = ['participants', 'purchases', 'codes']
 
 function IconAction({ label, onClick, icon: I, testid }: { label: string; onClick: () => void; icon: typeof Pencil; testid?: string }) {
   return (
@@ -442,6 +448,9 @@ export function ReferralPage() {
   const router = useRouter()
   const pathname = usePathname()
   const focus = params.get('participant')
+  const tabParam = params.get('tab')
+  const section: Section = SECTIONS.includes(tabParam as Section) ? (tabParam as Section) : 'participants'
+  const openSection = (v: Section) => router.replace(v === 'participants' ? pathname : `${pathname}?tab=${v}`, { scroll: false })
   const [settings, setSettings] = useState<ReferralSettings | null>(null)
   const [traffic, setTraffic] = useState<TrafficSettings | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -458,6 +467,7 @@ export function ReferralPage() {
   const [sending, setSending] = useState<Participant | null>(null)
   const [editing, setEditing] = useState<Participant | null>(null)
   const [qr, setQr] = useState<string | null>(null)
+  const [rewarding, setRewarding] = useState<Participant | null>(null)
 
   const loadSettings = useCallback(() => {
     Promise.all([getReferralSettings(), getTrafficSettings()]).then(
@@ -494,6 +504,8 @@ export function ReferralPage() {
       name: (r: Participant) => r.name,
       review: (r: Participant) => r.review_date,
       status: (r: Participant) => (r.sent ? r.sent.sent_on : null),
+      friends: (r: Participant) => r.stats.bought,
+      reward: (r: Participant) => r.rewards.available,
     }),
     [],
   )
@@ -516,7 +528,8 @@ export function ReferralPage() {
             <HelpTip label="Как это работает">
               1. Добавьте того, кто оставил отзыв, — сервис создаст его личную ссылку (код участника — в метке utm_content). 2. Скопируйте
               ссылку и отправьте человеку, отметьте «Отправлено». 3. Загрузите отчёт Ozon «по заказам» — сервис найдёт покупки друзей по коду
-              и засчитает только выкупленные (скоро). 4. За покупки друзей — промокод со скидкой, которая не уводит прибыль в минус (скоро).
+              и засчитает только выкупленные. 4. За покупки друзей — промокод из акции Ozon «Скидка по промокоду»: в неё входят только товары,
+              у которых со скидкой прибыль не ниже минимальной.
             </HelpTip>
             <Button variant="primary" onClick={() => setAdding(true)} data-testid="referral-add">
               <Plus className="h-4 w-4" aria-hidden /> Добавить участника
@@ -553,9 +566,32 @@ export function ReferralPage() {
 
   const today = todayMsk()
   const all = { from: today, to: today }
+  const sectionTabs = (
+    <Tabs
+      value={section}
+      onChange={openSection}
+      label="Разделы программы"
+      testid="referral-sections"
+      itemTestid={(v) => `referral-section-${v}`}
+      items={[
+        { value: 'participants', label: 'Участники', count: data?.counts.all },
+        { value: 'purchases', label: 'Покупки друзей', count: data?.counts.bought },
+        { value: 'codes', label: 'Промокоды', count: data?.counts.reward, tone: 'warn', title: 'Ждут награды' },
+      ]}
+    />
+  )
+  if (section !== 'participants')
+    return (
+      <div className="space-y-5">
+        {header}
+        {sectionTabs}
+        {section === 'purchases' ? <PurchasesTab settings={settings} onReports={() => (loadSettings(), load())} /> : <CodesTab settings={settings} onChange={() => (loadSettings(), load())} />}
+      </div>
+    )
   return (
     <div className="space-y-5">
       {header}
+      {sectionTabs}
       <ProgramPanel settings={settings} onSaved={setSettings} />
       <QuickTabs value={tab} onChange={setTab} items={TABS(data?.counts)} testid="referral-tabs" itemTestid={(v) => `referral-tab-${v}`} label="Участники" />
       <Panel flush testid="referral-panel">
@@ -620,7 +656,7 @@ export function ReferralPage() {
         )}
         {data && data.total > 0 && (
           <div className="relative overflow-x-auto">
-            <table className="w-full min-w-[820px] text-sm" data-testid="referral-table">
+            <table className="w-full min-w-[1040px] text-sm" data-testid="referral-table">
               <thead className="bg-soft/60 text-xs text-muted">
                 <tr>
                   <SortTh {...t.th('name')} kind="text" className="py-2 pl-5 pr-3 font-medium">
@@ -632,6 +668,12 @@ export function ReferralPage() {
                   <th className="px-3 py-2 text-left font-medium">Личная ссылка</th>
                   <SortTh {...t.th('status')} kind="date" className="px-3 py-2 font-medium" title="По дате отправки">
                     Статус
+                  </SortTh>
+                  <SortTh {...t.th('friends')} className="px-3 py-2 font-medium" title="Выкупленные заказы друзей по отчётам Ozon">
+                    Друзья
+                  </SortTh>
+                  <SortTh {...t.th('reward')} className="px-3 py-2 font-medium" title="Сколько промокодов можно выдать">
+                    Награда
                   </SortTh>
                   <SortTh {...t.th('created')} kind="date" className="px-3 py-2 font-medium">
                     Добавлен
@@ -684,6 +726,39 @@ export function ReferralPage() {
                         </Badge>
                       )}
                     </td>
+                    <td className="whitespace-nowrap px-3 py-3" data-testid="referral-friends">
+                      {r.stats.orders ? (
+                        <Link href={`?tab=purchases`} className="hover:text-accent">
+                          <span className="font-medium tabular-nums">{r.stats.bought}</span> {plural(r.stats.bought, 'выкуп', 'выкупа', 'выкупов')}
+                        </Link>
+                      ) : (
+                        <span className="text-faint">нет покупок</span>
+                      )}
+                      <Sub>
+                        заказов {r.stats.orders}
+                        {r.stats.waiting > 0 && ` · ждём ${r.stats.waiting}`}
+                        {r.stats.sessions !== null && ` · переходов ${r.stats.sessions}`}
+                      </Sub>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-3" data-testid="referral-reward">
+                      {r.rewards.available > 0 && !r.deleted ? (
+                        <button type="button" onClick={() => setRewarding(r)} className={buttonClass('primary', 'sm')} data-testid="referral-reward-issue">
+                          <Ticket className="h-3.5 w-3.5" aria-hidden /> Выдать {r.rewards.available > 1 ? `(${r.rewards.available})` : ''}
+                        </button>
+                      ) : r.rewards.issued ? (
+                        <span className="text-sm">
+                          выдано {r.rewards.issued}
+                        </span>
+                      ) : (
+                        <span className="text-faint">—</span>
+                      )}
+                      {r.rewards.codes.length > 0 && (
+                        <Sub>
+                          {r.rewards.codes[r.rewards.codes.length - 1].code} ·{' '}
+                          {r.rewards.codes[r.rewards.codes.length - 1].sent_on ? 'отправлен' : 'не отправлен'}
+                        </Sub>
+                      )}
+                    </td>
                     <td className="whitespace-nowrap px-3 py-3 tabular-nums">{fmtDay(r.created_at)}</td>
                     <td className="whitespace-nowrap py-3 pl-3 pr-5 text-right">
                       {r.deleted ? (
@@ -715,7 +790,7 @@ export function ReferralPage() {
         )}
       </Panel>
       <p className="text-xs text-muted">
-        Покупки друзей появятся после загрузки отчёта Ozon «по заказам», награды промокодами — следующим шагом. Ссылки участников видны и в{' '}
+        Покупки друзей — по отчётам Ozon «по заказам» во вкладке «Покупки друзей», промокоды — во вкладке «Промокоды». Ссылки участников видны и в{' '}
         <Link href="/dashboard/advertising/links?tab=history" className="text-accent hover:underline">
           «Созданных ссылках»
         </Link>
@@ -758,6 +833,18 @@ export function ReferralPage() {
         />
       )}
       {qr && <QrModal url={qr} onClose={() => setQr(null)} />}
+      {rewarding && (
+        <RewardModal
+          row={rewarding}
+          settings={settings}
+          onClose={() => setRewarding(null)}
+          onDone={(m) => {
+            setRewarding(null)
+            setNote(m)
+            load()
+          }}
+        />
+      )}
     </div>
   )
 }

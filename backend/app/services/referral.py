@@ -7,11 +7,15 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import referral as eng
+from app.engine import referral_rewards as rw
 from app.engine import traffic_links as tl
+from app.integrations.xlsx import traffic as traffic_parser
 from app.models.product import Product
 from app.models.referral import ReferralEvent, ReferralParticipant, ReferralProgram
 from app.models.traffic import TrafficLink
 from app.schemas.referral import (
+    FriendStats,
+    IssuedCode,
     Participant,
     ParticipantCounts,
     ParticipantCreate,
@@ -21,19 +25,28 @@ from app.schemas.referral import (
     ProgramOut,
     ProgramUpdate,
     ReferralSettings,
+    ReportCoverage,
+    RewardRule,
+    Rewards,
     Sent,
     SentIn,
 )
 from app.schemas.traffic import ProductRef
+from app.services import (
+    referral_orders,
+    referral_rewards,
+    traffic_history,
+    traffic_reports,
+)
 from app.services import traffic as traffic_svc
-from app.services import traffic_history
 from app.services.sync.finance import today_msk
 from app.services.xlsx_export import Col, table_xlsx
 
-TABS = ("all", "new", "sent", "deleted")
+TABS = ("all", "new", "sent", "bought", "reward", "deleted")
 EVENT_TITLES = {
     eng.CREATED: "Добавлен, ссылка создана", eng.SENT: "Ссылка отправлена", eng.UNSENT: "Отметка «отправлено» снята",
     eng.DELETED: "Убран из программы", eng.RESTORED: "Возвращён в программу",
+    "reward_issued": "Выдан промокод", "reward_sent": "Промокод отправлен",
 }
 
 
@@ -62,10 +75,15 @@ async def settings(db: AsyncSession, store_id: uuid.UUID) -> ReferralSettings:
     row = await db.get(ReferralProgram, store_id)
     p = _program(row)
     prefix = await traffic_svc.get_prefix(db, store_id)
+    rule = referral_rewards.rule_of(row)
     return ReferralSettings(
         program=ProgramOut(campaign_name=p.campaign_name, utm_source=p.utm_source, utm_medium=p.utm_medium,
                            store_url=p.store_url, defaults=row is None),
         utm_prefix=prefix, campaign=f"{prefix}_{p.campaign_name}" if prefix else None, channels=eng.SENT_CHANNELS,
+        reward=RewardRule(every=rule.every, type=rule.type, value=rule.value,
+                          defaults=row is None or row.reward_every is None),
+        reports=ReportCoverage(orders=await traffic_reports.coverage(db, store_id, traffic_parser.ORDERS),
+                               sources=await traffic_reports.coverage(db, store_id, traffic_parser.SOURCES)),
     )
 
 
@@ -136,7 +154,8 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
     ids = [p.id for p in parts]
     events: dict[uuid.UUID, list[ReferralEvent]] = {}
     for ev in (await db.scalars(select(ReferralEvent).where(
-            ReferralEvent.user_id == store_id, ReferralEvent.participant_id.in_(ids))
+            ReferralEvent.user_id == store_id, ReferralEvent.participant_id.in_(ids),
+            ReferralEvent.kind.in_((eng.SENT, eng.UNSENT)))
             .order_by(ReferralEvent.created_at, ReferralEvent.id))).all():
         events.setdefault(ev.participant_id, []).append(ev)
     links = {r.link_id: r for r in (await db.scalars(select(TrafficLink).where(
@@ -144,12 +163,18 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
         TrafficLink.superseded_at.is_(None)))).all()}
     pids = {p.product_id for p in parts if p.product_id}
     products = {x.id: x for x in (await db.scalars(select(Product).where(Product.id.in_(pids)))).all()} if pids else {}
+    stats = await referral_orders.purchases(db, store_id)
+    issued = await referral_rewards.issued_by_participant(db, store_id)
+    rule = referral_rewards.rule_of(await db.get(ReferralProgram, store_id))
     out = []
     for p in parts:
         evs = events.get(p.id, [])
         is_sent, last = eng.sent_state([(e.kind, e) for e in sorted(evs, key=lambda e: _utc(e.created_at))])
         prod = products.get(p.product_id) if p.product_id else None
         link = links.get(p.link_id)
+        st = stats.get(p.id) or referral_orders.Stats()
+        codes = issued.get(p.id, [])
+        earned = rw.earned(st.bought, rule.every)
         out.append(Participant(
             id=p.id, code=p.code, name=p.name,
             product=ProductRef(id=prod.id, offer_id=prod.offer_id, name=prod.name, sku=prod.ozon_sku) if prod else None,
@@ -158,6 +183,11 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
             sent=Sent(channel=last.channel, channel_title=eng.SENT_CHANNELS.get(last.channel, last.channel),
                       sent_on=last.sent_on, note=last.note, marked_at=_utc(last.created_at)) if last else None,
             created_at=_utc(p.created_at), deleted=p.deleted_at is not None,
+            stats=FriendStats(sessions=st.sessions, orders=st.orders, bought=st.bought, returned=st.returned,
+                              waiting=st.waiting, unverified=st.unverified, bought_sum=st.bought_sum,
+                              last_order=st.last_order),
+            rewards=Rewards(earned=earned, issued=len(codes), available=max(earned - len(codes), 0),
+                            codes=[IssuedCode(**c) for c in codes]),
         ))
     return out
 
@@ -175,6 +205,10 @@ def _tab_ok(p: Participant, tab: str) -> bool:
         return p.deleted
     if p.deleted:
         return False
+    if tab == "bought":
+        return p.stats.bought > 0
+    if tab == "reward":
+        return p.rewards.available > 0
     return tab == "all" or p.status == tab
 
 
@@ -280,7 +314,9 @@ async def events(db: AsyncSession, store_id: uuid.UUID, pid: uuid.UUID) -> list[
 _COLUMNS = [
     Col("Добавлен", 12, "date"), Col("Участник", 28), Col("Код", 10), Col("Товар из отзыва", 36), Col("Артикул", 16),
     Col("Дата отзыва", 12, "date"), Col("Личная ссылка", 90), Col("Статус", 14), Col("Отправлена", 12, "date"),
-    Col("Где отправлена", 24), Col("Заметка", 40),
+    Col("Где отправлена", 24), Col("Переходы", 10, "int"), Col("Заказы друзей", 10, "int"),
+    Col("Выкуплено", 10, "int"), Col("Сумма выкупленного, ₽", 14, "money"), Col("Промокодов выдано", 10, "int"),
+    Col("Положено ещё", 10, "int"), Col("Заметка", 40),
 ]
 
 
@@ -288,8 +324,21 @@ def to_xlsx(items: list[Participant]) -> bytes:
     rows = [[
         r.created_at.date(), r.name, r.code, r.product.name if r.product else "", r.product.offer_id if r.product else "",
         r.review_date, r.url, "Убран" if r.deleted else "Отправлена" if r.status == "sent" else "Не отправлена",
-        r.sent.sent_on if r.sent else None, r.sent.channel_title if r.sent else "", r.note or "",
+        r.sent.sent_on if r.sent else None, r.sent.channel_title if r.sent else "", r.stats.sessions,
+        r.stats.orders, r.stats.bought, r.stats.bought_sum, r.rewards.issued, r.rewards.available, r.note or "",
     ] for r in items]
     notes = ["Реферальная программа: участники и их личные ссылки",
              "Код участника — в метке utm_content (ref_<код>): по нему в отчёте Ozon «по заказам» видно покупки друзей."]
     return table_xlsx("Участники", _COLUMNS, rows, notes=notes)
+
+
+async def products_by_sku(db: AsyncSession, store_id: uuid.UUID, skus: set[int]) -> dict[int, uuid.UUID]:
+    if not skus:
+        return {}
+    return {sku: pid for pid, sku in (await db.execute(select(Product.id, Product.ozon_sku).where(
+        Product.user_id == store_id, Product.ozon_sku.in_(skus)))).all()}
+
+
+async def participants_by_id(db: AsyncSession, store_id: uuid.UUID) -> dict[uuid.UUID, ReferralParticipant]:
+    return {p.id: p for p in (await db.scalars(select(ReferralParticipant).where(
+        ReferralParticipant.user_id == store_id))).all()}

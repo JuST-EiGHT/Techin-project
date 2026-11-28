@@ -8,7 +8,11 @@ export type Target = 'product' | 'store'
 
 export type Program = { campaign_name: string; utm_source: string; utm_medium: string; store_url: string | null; defaults: boolean }
 
+export type RewardRule = { every: number; type: 'percent' | 'currency'; value: string; defaults: boolean }
+
 export type ReferralSettings = {
+  reward: RewardRule
+  reports: { orders: [string, string] | null; sources: [string, string] | null }
   program: Program
   utm_prefix: string | null
   campaign: string | null
@@ -29,9 +33,26 @@ export type Participant = {
   sent: { channel: SentChannel; channel_title: string; sent_on: string; note: string | null; marked_at: string } | null
   created_at: string
   deleted: boolean
+  stats: FriendStats
+  rewards: Rewards
 }
 
-export type ParticipantTab = 'all' | 'new' | 'sent' | 'deleted'
+/** Покупки друзей (11.8) — по отчётам Ozon «Внешний трафик». */
+export type FriendStats = {
+  sessions: number | null
+  orders: number
+  bought: number
+  returned: number
+  waiting: number
+  unverified: number
+  bought_sum: string
+  last_order: string | null
+}
+
+export type IssuedCode = { id: string; code: string; discount: string; valid_until: string; issued_at: string; sent_on: string | null; sent_channel: string | null }
+export type Rewards = { earned: number; issued: number; available: number; codes: IssuedCode[] }
+
+export type ParticipantTab = 'all' | 'new' | 'sent' | 'bought' | 'reward' | 'deleted'
 
 export type ParticipantList = { items: Participant[]; total: number; counts: Record<ParticipantTab, number> }
 
@@ -82,4 +103,133 @@ export const PROGRAM_WHY = {
   campaign: 'Идёт в метку utm_campaign после префикса магазина: по ней покупки друзей видны в отчётах Ozon отдельно от остальной рекламы.',
   labels: 'utm_source и utm_medium — общие у всех ссылок программы; по ним программа отделяется от другой рекламы в отчётах.',
   store: 'Нужна, если хотите вести ссылку не на товар из отзыва, а на весь магазин. Скопируйте адрес страницы магазина в Ozon.',
+}
+
+// ---------- 11.8: отчёты и покупки друзей ----------
+
+export type TrafficReport = {
+  id: string
+  kind: 'sources' | 'orders'
+  kind_title: string
+  filename: string
+  period_start: string | null
+  period_end: string | null
+  period_from_name: boolean
+  has_detail: boolean
+  rows_count: number
+  warnings: string[]
+  uploaded_at: string
+  deleted: boolean
+}
+
+export type PurchaseStatus = 'bought' | 'returned' | 'cancelled' | 'waiting' | 'not_found' | 'ambiguous' | 'no_number'
+
+export type Purchase = {
+  participant_id: string
+  participant_name: string
+  code: string
+  day: string
+  sku: number | null
+  product_name: string
+  product_id: string | null
+  kind: 'session' | 'window'
+  qty: number
+  amount: string | null
+  amount_no_promo: string | null
+  order_number: string | null
+  found_order: string | null
+  status: PurchaseStatus
+  status_title: string
+  hint: string | null
+}
+
+export type PurchaseList = { items: Purchase[]; total: number; counts: Record<string, number> }
+
+export const uploadTrafficReport = (file: File) => {
+  const form = new FormData()
+  form.append('file', file)
+  return api.post<{ report: TrafficReport; duplicate: boolean; message: string }>('/traffic/reports', form).then((r) => r.data)
+}
+export const listTrafficReports = (includeDeleted = false) =>
+  api.get<TrafficReport[]>('/traffic/reports', { params: { include_deleted: includeDeleted || undefined } }).then((r) => r.data)
+export const hideTrafficReport = (id: string) => api.delete(`/traffic/reports/${id}`)
+export const restoreTrafficReport = (id: string) => api.post<TrafficReport>(`/traffic/reports/${id}/restore`).then((r) => r.data)
+export const listPurchases = (participantId?: string) =>
+  api.get<PurchaseList>('/referral/purchases', { params: { participant_id: participantId } }).then((r) => r.data)
+
+// ---------- 11.9: промокоды ----------
+
+export type ActionProduct = {
+  product_id: string
+  offer_id: string
+  name: string | null
+  price: string | null
+  discounted: string | null
+  unit_profit: string | null
+  max_percent: string | null
+  reason: string | null
+}
+
+export type ActionPreview = {
+  id: string
+  title: string
+  discount_type: 'percent' | 'currency'
+  discount_value: string
+  date_start: string
+  date_end: string
+  count_codes: number
+  budget: number
+  products: ActionProduct[]
+  blocked: ActionProduct[]
+  ozon_request: Record<string, unknown>
+  expires_at: string
+}
+
+export type ActionRow = {
+  id: string
+  status: 'applied' | 'failed' | 'unknown'
+  status_title: string
+  ozon_action_id: number | null
+  title: string
+  discount_type: 'percent' | 'currency'
+  discount_value: string
+  date_start: string
+  date_end: string
+  active: boolean
+  count_codes: number
+  budget: number
+  products: number
+  blocked: number
+  error: string | null
+  created_at: string
+  codes_loaded_at: string | null
+  codes: number
+  issued: number
+  free: number
+}
+
+export const saveRewardRule = (body: { every: number; type: 'percent' | 'currency'; value: string }) =>
+  api.put<RewardRule>('/referral/reward-rule', body).then((r) => r.data)
+export const previewAction = (body: {
+  discount_type: 'percent' | 'currency'
+  discount_value: string
+  date_start: string | null
+  date_end: string | null
+  count_codes: number
+  budget: number | null
+  title: string | null
+}) => api.post<ActionPreview>('/referral/actions/preview', body).then((r) => r.data)
+export const applyAction = (id: string) => api.post<ActionRow>(`/referral/actions/${id}/apply`, { confirmed: true }).then((r) => r.data)
+export const listActions = () => api.get<ActionRow[]>('/referral/actions').then((r) => r.data)
+export const loadCodes = (id: string) => api.post<ActionRow>(`/referral/actions/${id}/codes`).then((r) => r.data)
+export const issueReward = (participantId: string) =>
+  api.post<IssuedCode>(`/referral/participants/${participantId}/reward`).then((r) => r.data)
+export const markRewardSent = (rewardId: string, body: { channel: SentChannel; sent_on: string | null; note: string | null }) =>
+  api.post(`/referral/rewards/${rewardId}/sent`, body)
+
+/** Зачем (правило 15). */
+export const REWARD_WHY = {
+  rule: 'Сколько выкупленных покупок друзей нужно для одного промокода. Засчитываются только выкупленные и не возвращённые заказы.',
+  action: 'Промокоды выдаёт Ozon в акции «Скидка по промокоду». Скидку оплачиваете вы — поэтому в акцию попадают только товары, у которых со скидкой прибыль не ниже минимальной (Настройки → Прибыльность).',
+  budget: 'Ozon остановит акцию, когда скидки по промокодам наберут эту сумму. По умолчанию — каждый код по самой дорогой цене из акции.',
 }

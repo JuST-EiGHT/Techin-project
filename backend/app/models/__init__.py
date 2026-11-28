@@ -42,6 +42,19 @@ from app.models.price_extras import ProductPriceExtras  # noqa: F401
 from app.models.storage import StorageCost  # noqa: F401
 from app.models.cluster_metrics import ClusterStockMetric, OzonSupplyRec, OzonSupplyRecSync  # noqa: F401
 from app.models.supplier_lot import SupplierDocument, SupplierLot, SupplierLotLine, SupplierPayment  # noqa: F401
-from app.models.traffic import TrafficLink, TrafficLinkOpen  # noqa: F401
+from app.models.traffic import (  # noqa: F401
+    TrafficLink,
+    TrafficLinkOpen,
+    TrafficOrderRow,
+    TrafficReport,
+    TrafficSourceRow,
+)
 from app.models.discount import DiscountDecision, DiscountTask, DiscountTaskEvent  # noqa: F401
-from app.models.referral import ReferralEvent, ReferralParticipant, ReferralProgram  # noqa: F401
+from app.models.referral import (  # noqa: F401
+    ReferralAction,
+    ReferralCode,
+    ReferralEvent,
+    ReferralParticipant,
+    ReferralProgram,
+    ReferralReward,
+)

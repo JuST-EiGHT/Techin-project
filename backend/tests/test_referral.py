@@ -103,7 +103,7 @@ async def test_participant_gets_personal_link_and_is_marked_sent(client, tokens,
     assert r.status_code == 400 and "не позже" in r.json()["detail"]
 
     data = (await client.get(f"{API}/participants", headers=auth(tokens))).json()
-    assert data["counts"] == {"all": 2, "new": 1, "sent": 1, "deleted": 0}
+    assert data["counts"] == {"all": 2, "new": 1, "sent": 1, "bought": 0, "reward": 0, "deleted": 0}
     assert [x["name"] for x in data["items"]] == ["Борис", "Анна К."]  # новые сверху
     assert [x["name"] for x in (await client.get(f"{API}/participants", params={"tab": "new"},
                                                  headers=auth(tokens))).json()["items"]] == ["Борис"]

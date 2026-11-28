@@ -1,10 +1,12 @@
-"""«Продвижение → Реферальная программа» (шаг 11.7): тем, кто оставил отзыв, — личная ссылка с UTM-метками и кодом
+"""«Продвижение → Реферальная программа». 11.8 — покупки друзей по отчётам Ozon «Внешний трафик» (GET /purchases),
+11.9 — награды промокодами: правило, акция «Скидка по промокоду» в Ozon (предпросмотр → подтверждение → журнал), коды,
+выдача участнику. Шаг 11.7: тем, кто оставил отзыв, — личная ссылка с UTM-метками и кодом
 участника; продавец отправляет её сам и отмечает «Отправлено». Покупки друзей — 11.8, награды промокодами — 11.9."""
 import uuid
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.files import attachment
@@ -13,15 +15,27 @@ from app.engine import referral as eng
 from app.engine import traffic_links as tl
 from app.models.user import User
 from app.schemas.referral import (
+    ActionPreview,
+    ActionPreviewIn,
+    ActionProduct,
+    ActionRow,
+    ApplyIn,
+    IssuedCode,
     Participant,
     ParticipantCreate,
     ParticipantEvent,
     ParticipantList,
     ParticipantUpdate,
     ProgramUpdate,
+    Purchase,
+    PurchaseList,
     ReferralSettings,
+    RewardRule,
+    RewardSentIn,
+    RuleUpdate,
     SentIn,
 )
+from app.services import audit, referral_orders, referral_rewards
 from app.services import referral as svc
 from app.services.stores import get_current_store
 from app.services.sync.finance import today_msk
@@ -161,3 +175,143 @@ async def participant_events(participant_id: uuid.UUID, user: User = Depends(get
         return await svc.events(db, user.id, participant_id)
     except svc.NotFound as exc:
         raise _gone() from exc
+
+
+# ---------- 11.8: покупки друзей ----------
+
+
+@router.get("/purchases", response_model=PurchaseList)
+async def purchases(
+    participant_id: uuid.UUID | None = Query(None),
+    status_filter: str | None = Query(None, alias="status", max_length=16,
+                                      description="bought · returned · cancelled · waiting · not_found · ambiguous · no_number"),
+    user: User = Depends(get_current_store),
+    db: AsyncSession = Depends(get_db),
+):
+    """Заказы друзей участников из отчётов Ozon «по заказам» и что с ними стало: засчитано — только выкупленное."""
+    stats = await referral_orders.purchases(db, user.id)
+    parts = await svc.participants_by_id(db, user.id)
+    skus = {x.row.sku for s in stats.values() for x in s.purchases if x.row.sku}
+    by_sku = await svc.products_by_sku(db, user.id, skus)
+    items: list[Purchase] = []
+    for pid, s in stats.items():
+        if participant_id and pid != participant_id:
+            continue
+        p = parts.get(pid)
+        for x in s.purchases:
+            items.append(Purchase(
+                participant_id=pid, participant_name=p.name if p else "", code=p.code if p else "", day=x.row.day,
+                sku=x.row.sku, product_name=x.row.product_name, product_id=by_sku.get(x.row.sku),
+                kind=x.row.kind, qty=x.row.qty, amount=x.row.amount, amount_no_promo=x.row.amount_no_promo,
+                order_number=x.row.order_number, found_order=x.verdict.order_number, status=x.verdict.status,
+                status_title=x.verdict.title, hint=x.verdict.hint,
+            ))
+    counts: dict[str, int] = {"all": len(items)}
+    for i in items:
+        counts[i.status] = counts.get(i.status, 0) + 1
+    if status_filter:
+        items = [i for i in items if i.status == status_filter]
+    items.sort(key=lambda i: i.day, reverse=True)
+    return PurchaseList(items=items, total=len(items), counts=counts)
+
+
+# ---------- 11.9: награды промокодами ----------
+
+
+def _reward_bad(exc: referral_rewards.RewardError) -> HTTPException:
+    return HTTPException(exc.status, str(exc))
+
+
+@router.put("/reward-rule", response_model=RewardRule)
+async def put_rule(data: RuleUpdate, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """Промокод — за каждые N выкупленных покупок друзей; скидка в % или ₽."""
+    from app.engine.referral_rewards import RewardError as RuleError
+
+    try:
+        r = await referral_rewards.save_rule(db, user.id, data.every, data.type, data.value)
+    except RuleError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    return RewardRule(every=r.every, type=r.type, value=r.value, defaults=False)
+
+
+def _preview_out(a) -> ActionPreview:
+    from app.services.referral_rewards import PREVIEW_TTL, _utc, create_body
+
+    def prod(x):
+        return ActionProduct(product_id=x["product_id"], offer_id=x["offer_id"], name=x.get("name"), price=x.get("price"),
+                             discounted=x.get("discounted"), unit_profit=x.get("unit_profit"),
+                             max_percent=x.get("max_percent"), reason=x.get("reason"))
+    return ActionPreview(
+        id=a.id, title=a.title, discount_type=a.discount_type, discount_value=a.discount_value,
+        date_start=a.date_start, date_end=a.date_end, count_codes=a.count_codes, budget=a.budget,
+        products=[prod(x) for x in a.products], blocked=[prod(x) for x in a.blocked or []],
+        ozon_request=create_body(a), expires_at=_utc(a.created_at) + PREVIEW_TTL,
+    )
+
+
+@router.post("/actions/preview", response_model=ActionPreview, dependencies=[Depends(audit.read_only)])
+async def action_preview(data: ActionPreviewIn, user: User = Depends(get_current_store),
+                         db: AsyncSession = Depends(get_db)):
+    """Какие товары войдут в акцию с промокодами: с этой скидкой прибыль с продажи — не ниже минимальной."""
+    try:
+        a = await referral_rewards.preview(
+            db, user.id, discount_type=data.discount_type, discount_value=data.discount_value,
+            date_start=data.date_start, date_end=data.date_end, count_codes=data.count_codes, budget=data.budget,
+            title=data.title)
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
+    return _preview_out(a)
+
+
+@router.post("/actions/{preview_id}/apply", response_model=ActionRow)
+async def action_apply(preview_id: uuid.UUID, data: ApplyIn, request: Request, user: User = Depends(get_current_store),
+                       db: AsyncSession = Depends(get_db)):
+    """Создать акцию в Ozon по предпросмотру — один раз; что ушло и что ответил Ozon — в журнале действий."""
+    try:
+        a = await referral_rewards.apply(db, user.id, preview_id, confirmed=data.confirmed, request=request)
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
+    return next(r for r in await referral_rewards.actions(db, user.id) if r["id"] == a.id)
+
+
+@router.get("/actions", response_model=list[ActionRow])
+async def actions(user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    return await referral_rewards.actions(db, user.id)
+
+
+@router.post("/actions/{action_id}/codes", response_model=ActionRow)
+async def load_codes(action_id: uuid.UUID, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """Скачать промокоды акции из Ozon (новые добавятся, уже загруженные — без повторов)."""
+    try:
+        await referral_rewards.load_codes(db, user.id, action_id)
+    except referral_rewards.NotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Акция не найдена") from exc
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
+    return next(r for r in await referral_rewards.actions(db, user.id) if r["id"] == action_id)
+
+
+@router.post("/participants/{participant_id}/reward", response_model=IssuedCode)
+async def issue_reward(participant_id: uuid.UUID, user: User = Depends(get_current_store),
+                       db: AsyncSession = Depends(get_db)):
+    """Выдать участнику промокод — если положен по правилу за выкупленные покупки друзей."""
+    try:
+        p = await svc.get(db, user.id, participant_id)
+        return await referral_rewards.issue(db, user.id, participant_id, p.rewards.earned)
+    except (svc.NotFound, referral_rewards.NotFound) as exc:
+        raise _gone() from exc
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
+
+
+@router.post("/rewards/{reward_id}/sent", status_code=status.HTTP_204_NO_CONTENT)
+async def reward_sent(reward_id: uuid.UUID, data: RewardSentIn, user: User = Depends(get_current_store),
+                      db: AsyncSession = Depends(get_db)):
+    try:
+        await referral_rewards.mark_reward_sent(db, user.id, reward_id, data.channel, data.sent_on, data.note)
+    except referral_rewards.NotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Промокод не найден") from exc
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
