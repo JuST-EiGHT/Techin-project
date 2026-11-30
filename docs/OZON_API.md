@@ -389,11 +389,14 @@ Seller API нельзя: есть только отчёты по вывозу и
 
 ## Изменения Ozon, которые нужно учитывать
 
-### Поле `total` → `total_items` (старое отключат 23 ноября 2026)
+### Поле `total` → `total_items` (старое отключат 7 декабря 2026)
 
 В `/v3/product/list`, `/v4/product/info/stocks`, `/v5/product/info/prices` читать **только
 `total_items`**; `total` не использовать нигде — ни в коде, ни в тестовых фикстурах.
-Пагинацию строить на `last_id` / `cursor`, а не на счётчике.
+Пагинацию строить на `last_id` / `cursor`, а не на счётчике. Документация (октябрь 2026) называла 23 ноября; новость
+Ozon «Seller API: отказ от параметра total» (30.11.2026) — окончательно 7 декабря 2026. У нас `total` не читается с
+шага 1.2 (счётчик не нужен вовсе); `/v4/product/info/stocks` не вызывается. Проверки —
+`tests/test_sync_products.py`: в фикстурах ответов и в коде, что вызывает эти методы, `total` нет.
 
 ### Этикетки FBS (старые методы отключат 2 ноября 2026)
 
@@ -429,7 +432,7 @@ FBS-отправлений хранить `scanit` рядом со штрихк�
 | `/v1/actions/auto-add/products/*` | отключаются 13.10.2026 | `/v2/actions/auto-add/products/*` |
 | `/v1/analytics/manage/stocks` | отключён 22.01.2026 | `/v1/analytics/stocks` |
 | `/v1/product/info/stocks-by-warehouse/fbs` | отключён 7.04.2026 | `/v2/product/info/stocks-by-warehouse/fbs` |
-| поле `total` в `/v3/product/list`, `/v4/product/info/stocks`, `/v5/product/info/prices` | отключат 23.11.2026 | `total_items` |
+| поле `total` в `/v3/product/list`, `/v4/product/info/stocks`, `/v5/product/info/prices` | отключат 7.12.2026 (было 23.11) | `total_items` |
 | `price.marketing_price` (`/v5/product/info/prices`), `items.marketing_price` (`/v3/product/info/list`) | удалены 12.11.2025 | `price.marketing_seller_price` |
 | методы этикеток FBS v1/v2 | отключат 2.11.2026 | см. таблицу выше |
 | `/v2/product/list`, `/v4/product/info/prices`, `/v3/product/info/stocks` | заменены | `/v3/product/list`, `/v5/product/info/prices`, `/v4/product/info/stocks` |

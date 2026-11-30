@@ -442,6 +442,20 @@ def test_fixtures_use_total_items_not_total():
         assert '"total"' not in f.read_text(encoding="utf-8"), f.name
 
 
+def test_code_does_not_read_ozon_total():
+    # Ozon отключает `total` в /v3/product/list, /v4/product/info/stocks, /v5/product/info/prices 7.12.2026
+    # (новость «Seller API: отказ от параметра total») — код, что вызывает эти методы, его не читает
+    import re
+
+    app = Path(__file__).parent.parent / "app"
+    callers = [p for p in app.rglob("*.py")
+               if re.search(r"/v3/product/list|/v4/product/info/stocks|/v5/product/info/prices", p.read_text(encoding="utf-8"))]
+    assert callers  # поиск работает: синхронизация товаров вызывает эти методы
+    for p in callers:
+        code = p.read_text(encoding="utf-8")
+        assert not re.search(r"""\[\s*["']total["']\s*\]|\.get\(\s*["']total["']""", code), p.relative_to(app.parent)
+
+
 @pytest.mark.parametrize("raw,expected", [("20%", "0.2"), ("22%", "0.22"), ("0.1", "0.1"), (0.2, "0.2"), ("0", "0"), (None, None), ("", None), ("abc", None)])
 def test_vat_formats(raw, expected):
     assert sync_mod._vat(raw) == (Decimal(expected) if expected is not None else None)
