@@ -4138,3 +4138,18 @@ Premium). Решения владельца: подписок нет — уча�
 «Операции» без банка — без кнопки; нажатие на ABC → `POST /sync/all {"kinds":["products","finance"]}`, «Обновляется…»,
 кнопка недоступна; загрузку завершили в базе (воркера нет) → страница открылась заново, ABC запрошен снова, адрес с
 фильтром тот же, «Обновлено только что»; полный `pytest`.
+
+## Правка 30.11.2026 — Ozon отключает `total` 7 декабря: проверено, у нас не используется
+
+Новость Ozon «Seller API: отказ от параметра total» (прислал владелец 30.11.2026): 7 декабря 2026 окончательно
+отключат `total` в `/v3/product/list`, `/v4/product/info/stocks`, `/v5/product/info/prices` — вместо него `total_items`.
+
+- Код менять не нужно: с шага 1.2 `total` не читается нигде — товары листаются по `last_id`, цены — по `cursor`,
+  счётчик не нужен; проверка ключа (`ozon_auth`, `/v3/product/list` с `limit=1`) смотрит на ответ, а не на счётчик;
+  `/v4/product/info/stocks` не вызывается (остатки — `/v1/analytics/stocks` и `/v1/product/info/warehouse/stocks`).
+- `docs/OZON_API.md` и комментарий `sync/products.py` — дата 7.12.2026 (в документации октября было 23.11).
+- Новый тест `test_code_does_not_read_ozon_total`: в файлах `app/`, которые вызывают эти три метода, нет чтения
+  `["total"]` / `.get("total")` (к фикстурам без `"total"` — `test_fixtures_use_total_items_not_total`).
+
+Проверено: `pytest tests/test_sync_products.py tests/test_repo_docs.py` — 37 passed; новый тест падает, если дописать
+`.get("total")` в `sync/products.py`; `ruff` — новых замечаний нет.
