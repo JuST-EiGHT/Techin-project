@@ -11,6 +11,7 @@ import { TrafficPrefixSettings } from '@/components/traffic'
 import { useAuth } from '@/contexts/AuthContext'
 import { useTheme } from '@/contexts/ThemeContext'
 import { api, errorMessage } from '@/lib/api'
+import { LadderSettingsForm } from '@/components/promo-ladder'
 import { backPath } from '@/lib/section-settings'
 import { type SupplierPayment, saveSettings, useSettings } from '@/lib/settings'
 import { SUPPLIER_OPTIONS, SUPPLIER_WHY } from '@/lib/supplier'
@@ -342,6 +343,13 @@ function PriceSection() {
         <p className="mt-3 text-xs text-faint">
           Минимальная цена — та, при которой с продажи остаётся «Минимальная допустимая прибыль» (группа «Прибыльность»); при 0 — цена без убытка.
         </p>
+      </Section>
+      <Section
+        id="ladder"
+        title="Лесенка акций"
+        hint="«Товары → Акции → Рекомендуемые акции»: по какой цене сервис предлагает входить в акции и как плавно поднимать цену без скидок, если товар ниже границы."
+      >
+        <LadderSettingsForm testid="settings-ladder" />
       </Section>
       <Section title="Ограничения автоизменения цен" hint="Насколько сервис сможет сам менять цены по правилам: шаг, частота, нижняя граница.">
         <p className="text-sm text-muted" data-testid="auto-price-soon">

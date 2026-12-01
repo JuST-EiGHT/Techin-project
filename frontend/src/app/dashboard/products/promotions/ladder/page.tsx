@@ -1,0 +1,785 @@
+'use client'
+// «Товары → Акции → Рекомендуемые акции» — лесенка акций (шаг 9.2, docs/PROMO_LADDER.md).
+// Без ?product — товары по быстрым вкладкам; с ?product=<id> — конструктор товара: пороги, акции и ступени, лента цены
+// покупателя по дням, «Что сделать» с отправкой через предпросмотр. Сервис только предлагает, отправляет владелец.
+import Link from 'next/link'
+import { usePathname, useRouter, useSearchParams } from 'next/navigation'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+
+import { FormError } from '@/components/AuthForm'
+import { BackLink } from '@/components/back-link'
+import { CopyText } from '@/components/copy'
+import { SearchBox } from '@/components/filters'
+import { LadderSettingsForm, SendModal } from '@/components/promo-ladder'
+import { pctText, rub } from '@/components/reports'
+import { DATA_UPDATED, SyncRefresh } from '@/components/sync'
+import { SortTh, useSort } from '@/components/table'
+import { Badge, Button, EmptyState, HelpTip, PageHeader, Panel, QuickTabs, Skeleton, Stat, StatGrid, Tabs } from '@/components/ui'
+import { api, errorMessage } from '@/lib/api'
+import {
+  BINDING,
+  FLOOR_BY,
+  LADDER_HREF,
+  STEP_STATUS,
+  fmtDayMsk,
+  fmtIsoDay,
+  fmtMsk,
+  type ActionItem,
+  type History,
+  type Overview,
+  type OverviewRow,
+  type OverviewTab,
+  type Plan,
+  type Step,
+  type Todo,
+} from '@/lib/promo-ladder'
+import { useReturnState } from '@/lib/return-to'
+
+type Choice = { promotion_id: string; order: number | null; price: string | null }
+const PROMOTIONS = '/dashboard/products/promotions'
+
+export default function LadderPage() {
+  return (
+    <Suspense>
+      <Ladder />
+    </Suspense>
+  )
+}
+
+function Ladder() {
+  const params = useSearchParams()
+  const router = useRouter()
+  const pathname = usePathname()
+  const product = params.get('product')
+  const settings = params.get('settings') === '1'
+  const setQuery = (q: Record<string, string | null>) => {
+    const next = new URLSearchParams(params.toString())
+    Object.entries(q).forEach(([k, v]) => (v === null ? next.delete(k) : next.set(k, v)))
+    const s = next.toString()
+    router.replace(s ? `${pathname}?${s}` : pathname, { scroll: false })
+  }
+  const [reload, setReload] = useState(0)
+  useEffect(() => {
+    const on = () => setReload((n) => n + 1)
+    window.addEventListener(DATA_UPDATED, on)
+    return () => window.removeEventListener(DATA_UPDATED, on)
+  }, [])
+
+  return (
+    <div className="mx-auto max-w-7xl">
+      <PageHeader
+        title="Рекомендуемые акции"
+        description="Лесенка: первая акция цикла — около целевой цены, усиливающие — ниже. Сервис подбирает цены и подсказывает, когда войти, поднять цену или выйти; в Ozon уходит только то, что вы отправите кнопкой."
+        refresh={<SyncRefresh kinds={['promotions', 'products']} />}
+        actions={
+          <Button size="sm" onClick={() => setQuery({ settings: settings ? null : '1' })} aria-pressed={settings} data-testid="ladder-settings-toggle">
+            Настройки лесенки
+          </Button>
+        }
+      >
+        <div data-nav-menu>
+          <Tabs
+            label="Акции"
+            value="ladder"
+            onChange={(t) => router.push(t === 'ladder' ? LADDER_HREF : t === 'all' ? PROMOTIONS : `${PROMOTIONS}?tab=${t}`)}
+            items={[
+              { value: 'all', label: 'Список акций' },
+              { value: 'auto', label: 'Добавлены автоматически' },
+              { value: 'history', label: 'История участия' },
+              { value: 'ladder', label: 'Рекомендуемые акции' },
+            ]}
+            itemTestid={(t) => `tab-${t}`}
+          />
+        </div>
+      </PageHeader>
+      <div className="space-y-4">
+        {settings && (
+          <Panel title="Настройки лесенки" description="Для всех товаров магазина. Изменили — сохранённые планы помечаются «устарел», их нужно пересчитать." testid="ladder-settings-panel">
+            <LadderSettingsForm onSaved={() => setReload((n) => n + 1)} />
+          </Panel>
+        )}
+        {product ? <ProductLadder id={product} reload={reload} /> : <OverviewList reload={reload} />}
+      </div>
+    </div>
+  )
+}
+
+// ---------- список товаров ----------
+
+const TAB_ITEMS: { value: OverviewTab; label: string; tone?: 'bad' | 'warn'; title: string }[] = [
+  { value: 'all', label: 'Все', title: 'Товары с акциями или лесенкой' },
+  { value: 'due', label: 'Пора действовать', tone: 'bad', title: 'Есть действие, которое можно отправить сейчас' },
+  { value: 'active', label: 'В лесенке', title: 'Сохранён план лесенки' },
+  { value: 'can_start', label: 'Можно начать', title: 'Лесенки нет, но есть подходящие акции' },
+  { value: 'stale', label: 'План устарел', tone: 'warn', title: 'Данные изменились — план нужно пересчитать' },
+  { value: 'raise', label: 'Подъём цены', tone: 'warn', title: 'Без акций товар ниже границы — плавный подъём цены' },
+]
+
+function inTab(r: OverviewRow, tab: OverviewTab): boolean {
+  if (tab === 'due') return r.ready > 0 && (r.has_ladder || r.raising)
+  if (tab === 'active') return r.has_ladder
+  if (tab === 'can_start') return r.can_start
+  if (tab === 'stale') return r.stale
+  if (tab === 'raise') return r.raising
+  return true
+}
+
+const SORT_BY = {
+  name: (r: OverviewRow) => (r.product.name || r.product.offer_id).toLowerCase(),
+  price: (r: OverviewRow) => (r.price === null ? null : Number(r.price)),
+  anchor: (r: OverviewRow) => (r.anchor === null ? null : Number(r.anchor)),
+  ready: (r: OverviewRow) => r.ready,
+  next: (r: OverviewRow) => {
+    const t = r.next
+    const at = t && (t.due_at || t.best_before || t.deadline)
+    return at ? new Date(at).getTime() : null
+  },
+}
+
+function OverviewList({ reload }: { reload: number }) {
+  const [data, setData] = useState<Overview | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [tab, setTab] = useReturnState<OverviewTab>('ladder.tab', 'all')
+  const [search, setSearch] = useReturnState('ladder.search', '')
+
+  useEffect(() => {
+    api
+      .get<Overview>('/promo-ladder', { params: { tab: 'all' } })
+      .then((r) => setData(r.data))
+      .catch((err) => setError(errorMessage(err)))
+  }, [reload])
+
+  const q = search.trim().toLowerCase()
+  const shown = useMemo(
+    () =>
+      (data?.items ?? []).filter(
+        (r) =>
+          inTab(r, tab) &&
+          (!q || r.product.offer_id.toLowerCase().includes(q) || (r.product.name ?? '').toLowerCase().includes(q) || String(r.product.ozon_sku ?? '') === q),
+      ),
+    [data, tab, q],
+  )
+  const { rows, th } = useSort(shown, SORT_BY)
+
+  if (error) return <FormError message={error} />
+  if (!data) return <Skeleton className="h-64" />
+  if (data.items.length === 0)
+    return (
+      <Panel>
+        <EmptyState title="Пока не с чем строить лесенку" testid="ladder-empty">
+          Лесенка строится из акций, где товар — кандидат или участник. Обновите акции (справа вверху) и укажите себестоимость
+          товаров — без неё цену ступени не посчитать.
+        </EmptyState>
+      </Panel>
+    )
+  return (
+    <Panel flush testid="ladder-overview">
+      <div className="flex flex-wrap items-center gap-2 px-5 pt-4">
+        <SearchBox value={search} onChange={setSearch} placeholder="Артикул, название, SKU" testid="ladder-search" className="w-full sm:w-64" />
+        <QuickTabs
+          label="Какие товары показать"
+          value={tab}
+          onChange={setTab}
+          items={TAB_ITEMS.map((t) => ({ ...t, count: data.counts[t.value] }))}
+          itemTestid={(t) => `ladder-tab-${t}`}
+        />
+      </div>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[46rem] text-sm">
+          <thead className="border-y border-line bg-soft text-left text-xs text-muted">
+            <tr>
+              <SortTh kind="text" {...th('name')}>Товар</SortTh>
+              <SortTh align="right" sub="без скидок" {...th('price')}>Цена</SortTh>
+              <SortTh align="right" sub="целевая + запас" {...th('anchor')}>Цель якоря</SortTh>
+              <th className="px-3 py-2">Лесенка</th>
+              <SortTh align="right" {...th('ready')}>Можно отправить</SortTh>
+              <SortTh kind="date" {...th('next')}>Ближайшее действие</SortTh>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((r) => (
+              <OverviewLine key={r.product.id} r={r} />
+            ))}
+          </tbody>
+        </table>
+        {rows.length === 0 && <p className="px-5 py-6 text-sm text-muted">В этой вкладке товаров нет.</p>}
+      </div>
+    </Panel>
+  )
+}
+
+function OverviewLine({ r }: { r: OverviewRow }) {
+  const href = `${LADDER_HREF}?product=${r.product.id}`
+  const t = r.next
+  return (
+    <tr className="align-top hover:bg-soft/60" data-testid="ladder-row">
+      <td className="max-w-[18rem] px-3 py-2">
+        <Link href={href} className="font-medium hover:text-accent" data-testid="ladder-row-link">
+          {r.product.name || r.product.offer_id}
+        </Link>
+        <CopyText value={r.product.offer_id} label="артикул" className="text-xs text-muted" />
+      </td>
+      <td className="px-3 py-2 text-right tabular-nums">{rub(r.price)}</td>
+      <td className="px-3 py-2 text-right tabular-nums">{rub(r.anchor)}</td>
+      <td className="px-3 py-2">
+        <div className="flex flex-wrap gap-1">
+          {r.has_ladder ? <Badge tone="accent">версия {r.version_no}, ступеней {r.steps}</Badge> : r.can_start ? <Badge tone="muted">можно начать</Badge> : null}
+          {r.stale && <Badge tone="warn">план устарел</Badge>}
+          {r.raising && <Badge tone="warn">подъём цены</Badge>}
+          {r.problem && <span className="text-xs text-muted">{r.problem}</span>}
+        </div>
+      </td>
+      <td className="px-3 py-2 text-right tabular-nums">
+        {r.ready > 0 ? <Badge tone={r.urgent > 0 ? 'bad' : 'accent'}>{r.ready}</Badge> : <span className="text-muted">—</span>}
+      </td>
+      <td className="max-w-[20rem] px-3 py-2">
+        {t ? (
+          <>
+            <div>{t.title}</div>
+            <div className="text-xs text-muted">{whenText(t)}</div>
+          </>
+        ) : (
+          <span className="text-muted">—</span>
+        )}
+      </td>
+    </tr>
+  )
+}
+
+function whenText(t: Todo): string {
+  if (t.kind === 'raise') return t.ready ? `шаг ${t.step_no} из ${t.steps_total} — можно сейчас` : `шаг ${t.step_no} из ${t.steps_total} — не раньше ${fmtMsk(t.due_at)}`
+  const parts = []
+  if (t.best_before) parts.push(`лучше до ${fmtMsk(t.best_before)}`)
+  if (t.deadline) parts.push(`${t.kind === 'wait' ? 'до' : 'крайний срок'} ${fmtMsk(t.deadline)}`)
+  return parts.join(' · ') || 'без срока'
+}
+
+// ---------- конструктор товара ----------
+
+function choicesOf(plan: Plan): Choice[] {
+  return plan.steps.map((s) => ({ promotion_id: s.promotion_id, order: s.order, price: s.owner_price }))
+}
+
+function ProductLadder({ id, reload }: { id: string; reload: number }) {
+  const [plan, setPlan] = useState<Plan | null>(null)
+  const [choices, setChoices] = useState<Choice[] | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [send, setSend] = useState<ActionItem[] | null>(null)
+  const [picked, setPicked] = useState<Set<string>>(new Set())
+
+  const load = useCallback(async () => {
+    setError(null)
+    try {
+      const r = await api.get<Plan>(`/promo-ladder/products/${id}`)
+      setPlan(r.data)
+      setChoices(choicesOf(r.data))
+      setDirty(false)
+      setPicked(new Set())
+    } catch (err) {
+      setError(errorMessage(err))
+    }
+  }, [id])
+  useEffect(() => {
+    load()
+  }, [load, reload])
+
+  const recalc = async (next: Choice[]) => {
+    setChoices(next)
+    setDirty(true)
+    setBusy(true)
+    setError(null)
+    try {
+      setPlan((await api.post<Plan>(`/promo-ladder/products/${id}/calculate`, { steps: next })).data)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const save = async () => {
+    if (!choices) return
+    setBusy(true)
+    setError(null)
+    try {
+      const r = await api.post<Plan>(`/promo-ladder/products/${id}/save`, { steps: choices })
+      setPlan(r.data)
+      setChoices(choicesOf(r.data))
+      setDirty(false)
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const close = async () => {
+    if (!window.confirm('Закрыть лесенку товара? В Ozon ничего не изменится; история планов останется.')) return
+    setBusy(true)
+    try {
+      await api.post(`/promo-ladder/products/${id}/close`, {})
+      await load()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (error && !plan) return <FormError message={error} />
+  if (!plan || !choices) return <Skeleton className="h-96" />
+  const th = plan.thresholds
+  const titles = Object.fromEntries(plan.promos.map((p) => [p.promotion_id, p.title]))
+  const key = (t: Todo) => `${t.kind}:${t.promotion_id ?? ''}`
+  const planKeys = new Set(plan.steps.map((s) => s.promotion_id))
+  const needsSave = dirty || !plan.has_ladder
+  const canPick = (t: Todo) => t.sendable && t.ready && !(t.promotion_id && planKeys.has(t.promotion_id) && (needsSave || plan.stale.length > 0))
+
+  return (
+    <div className="space-y-4" data-testid="ladder-product">
+      <BackLink href={LADDER_HREF} label="← Рекомендуемые акции" testid="ladder-back" />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold" data-testid="ladder-product-name">
+            {plan.product.name || plan.product.offer_id}
+          </h2>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <CopyText value={plan.product.offer_id} label="артикул" inline />
+            <Link href={`/dashboard/products/${plan.product.id}`} className="hover:text-accent">
+              Статистика товара →
+            </Link>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {plan.has_ladder && !dirty ? (
+            <Badge tone="accent">План сохранён · версия {plan.version_no} · {fmtMsk(plan.saved_at)}</Badge>
+          ) : (
+            <Badge tone="muted">{dirty ? 'Есть несохранённые правки' : 'Рекомендация сервиса — не сохранена'}</Badge>
+          )}
+          <Button variant="primary" size="sm" onClick={save} disabled={busy || choices.length === 0} data-testid="ladder-save">
+            {plan.has_ladder ? (plan.stale.length && !dirty ? 'Пересчитать и сохранить' : 'Сохранить план') : 'Начать лесенку'}
+          </Button>
+          {dirty && (
+            <Button size="sm" onClick={load} disabled={busy}>
+              Отменить правки
+            </Button>
+          )}
+          {plan.has_ladder && (
+            <Button size="sm" variant="ghost" onClick={close} disabled={busy} data-testid="ladder-close">
+              Закрыть лесенку
+            </Button>
+          )}
+        </div>
+      </div>
+      <FormError message={error} />
+
+      {plan.stale.length > 0 && !dirty && (
+        <div className="rounded-xl border border-warn/40 bg-warn/5 p-4 text-sm" data-testid="ladder-stale">
+          <div className="font-medium text-warn">План устарел — пересчитайте и сохраните, иначе ступени плана не отправить</div>
+          <ul className="mt-1 list-disc pl-5 text-muted">
+            {plan.stale.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {th && (
+        <StatGrid testid="ladder-thresholds">
+          <Stat label="Цена без скидок" value={rub(plan.price)} hint={plan.old_price ? `зачёркнутая ${rub(plan.old_price)}` : 'зачёркнутой нет'} />
+          <Stat label="Покупатель видит сейчас" value={rub(plan.now_price)} hint="самая низкая из идущих акций" />
+          <Stat
+            label="Цель якоря"
+            value={rub(th.anchor)}
+            hint={`целевая ${rub(th.target)} + ${Number(plan.settings.anchor_pct)} %`}
+            help="Первая акция цикла встаёт на эту цену, если Ozon разрешает; если нет — на максимальную, которую разрешает."
+          />
+          <Stat
+            label="Нижняя граница"
+            value={rub(th.floor)}
+            hint={FLOOR_BY[th.floor_by]}
+            help={`Ниже ступень нельзя. Без убытка — ${rub(th.breakeven)}.`}
+          />
+        </StatGrid>
+      )}
+      {plan.problem && (
+        <Panel>
+          <EmptyState title="Лесенку не построить" testid="ladder-problem">
+            {plan.problem}
+          </EmptyState>
+        </Panel>
+      )}
+
+      {th && <TodoPanel plan={plan} picked={picked} setPicked={setPicked} canPick={canPick} keyOf={key} needsSave={needsSave} onSend={setSend} />}
+      {th && <StepsPanel plan={plan} choices={choices} busy={busy} onChange={recalc} />}
+      {plan.timeline.length > 0 && <TimelinePanel plan={plan} titles={titles} />}
+      <HistoryPanel id={id} reload={reload} />
+
+      {send && (
+        <SendModal
+          items={send}
+          onClose={() => setSend(null)}
+          onDone={() => {
+            setSend(null)
+            load()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+// ---------- «Что сделать» ----------
+
+const KIND_BADGE: Record<Todo['kind'], string> = {
+  join: 'войти',
+  update: 'цена в акции',
+  leave: 'выйти',
+  cabinet: 'в кабинете Ozon',
+  wait: 'ждать',
+  raise: 'подъём цены',
+}
+
+function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend }: {
+  plan: Plan
+  picked: Set<string>
+  setPicked: (s: Set<string>) => void
+  canPick: (t: Todo) => boolean
+  keyOf: (t: Todo) => string
+  needsSave: boolean
+  onSend: (items: ActionItem[]) => void
+}) {
+  const ready = plan.todo.filter(canPick)
+  const toggle = (k: string) => {
+    const next = new Set(picked)
+    if (next.has(k)) next.delete(k)
+    else next.add(k)
+    setPicked(next)
+  }
+  const send = (list: Todo[]) =>
+    onSend(list.map((t) => ({ product_id: plan.product.id, kind: t.kind, promotion_id: t.promotion_id })))
+  return (
+    <Panel
+      title="Что сделать"
+      description="По сроку. Отправка — через проверку со свежими данными Ozon и подтверждение; каждое действие уходит один раз."
+      action={
+        ready.length > 0 && (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={picked.size === 0}
+            onClick={() => send(plan.todo.filter((t) => picked.has(keyOf(t))))}
+            data-testid="ladder-send-picked"
+          >
+            Отправить выбранные{picked.size > 0 ? ` (${picked.size})` : ''}
+          </Button>
+        )
+      }
+      testid="ladder-todo"
+    >
+      {needsSave && plan.todo.some((t) => t.promotion_id && plan.steps.some((s) => s.promotion_id === t.promotion_id)) && (
+        <p className="mb-3 text-sm text-warn">Ступени плана отправляются по сохранённому плану — сначала сохраните его.</p>
+      )}
+      {plan.todo.length === 0 ? (
+        <p className="text-sm text-muted">Сейчас делать ничего не нужно.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {plan.todo.map((t) => {
+            const k = keyOf(t)
+            const ok = canPick(t)
+            return (
+              <li key={k} className="flex items-start gap-3 py-3" data-testid="ladder-todo-item" data-kind={t.kind}>
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={picked.has(k)}
+                  disabled={!ok}
+                  onChange={() => toggle(k)}
+                  aria-label={`Выбрать: ${t.title}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{t.title}</span>
+                    <Badge tone={t.kind === 'wait' || t.kind === 'cabinet' ? 'muted' : 'accent'}>{KIND_BADGE[t.kind]}</Badge>
+                    {t.urgent && <Badge tone="bad">срочно</Badge>}
+                  </div>
+                  <div className="mt-0.5 text-sm text-muted">{t.reason}</div>
+                  <div className="mt-0.5 text-xs text-muted">{whenText(t)}</div>
+                </div>
+                {ok && (
+                  <Button size="sm" onClick={() => send([t])} data-testid="ladder-todo-send">
+                    Отправить
+                  </Button>
+                )}
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </Panel>
+  )
+}
+
+// ---------- акции и ступени ----------
+
+function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Choice[]; busy: boolean; onChange: (c: Choice[]) => void }) {
+  const steps = new Map(plan.steps.map((s) => [s.promotion_id, s]))
+  const others = plan.promos.filter((p) => !steps.has(p.promotion_id))
+  const toggle = (id: string) =>
+    onChange(choices.some((c) => c.promotion_id === id) ? choices.filter((c) => c.promotion_id !== id) : [...choices, { promotion_id: id, order: null, price: null }])
+  const setPrice = (id: string, price: string | null) =>
+    onChange(choices.map((c) => (c.promotion_id === id ? { ...c, price } : c)))
+  const move = (s: Step, dir: -1 | 1) => {
+    const group = plan.steps.filter((x) => x.group === s.group && x.role === 'booster').sort((a, b) => a.position - b.position)
+    const i = group.findIndex((x) => x.promotion_id === s.promotion_id)
+    const j = i + dir
+    if (j < 0 || j >= group.length) return
+    ;[group[i], group[j]] = [group[j], group[i]]
+    const order = new Map(group.map((x, n) => [x.promotion_id, n + 1]))
+    onChange(choices.map((c) => (order.has(c.promotion_id) ? { ...c, order: order.get(c.promotion_id)! } : c)))
+  }
+  return (
+    <Panel
+      flush
+      title="Акции и ступени"
+      description="Отметьте, в какие акции входить. Сервис ставит цену каждой ступени ближе всего к цели в пределах, которые разрешает Ozon; можно вписать свою."
+      action={
+        <HelpTip label="Как считаем цену ступени">
+          Якорь (первая акция цикла) — целевая цена + запас, если Ozon разрешает; усиливающие акции (идут внутри дат якоря) —
+          ниже предыдущей ступени хотя бы на {Number(plan.settings.step_pct)} %. Цена в акции не выше цены входа Ozon и всегда
+          ниже цены без скидок; ниже нижней границы — нельзя.
+        </HelpTip>
+      }
+      testid="ladder-steps"
+    >
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[60rem] text-sm">
+          <thead className="border-y border-line bg-soft text-left text-xs text-muted">
+            <tr>
+              <th className="w-8 px-3 py-2" />
+              <th className="px-3 py-2">Акция</th>
+              <th className="px-3 py-2">Роль</th>
+              <th className="px-3 py-2 text-right">Цена входа Ozon</th>
+              <th className="px-3 py-2 text-right">Цена ступени</th>
+              <th className="px-3 py-2 text-right">Маржа · прибыль</th>
+              <th className="px-3 py-2">Почему такая цена</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {plan.steps.map((s) => (
+              <StepLine key={s.promotion_id} s={s} plan={plan} busy={busy} onToggle={toggle} onPrice={setPrice} onMove={move} />
+            ))}
+            {others.map((p) => (
+              <tr key={p.promotion_id} className="align-top text-muted" data-testid="ladder-promo-out">
+                <td className="px-3 py-2">
+                  <input type="checkbox" checked={false} disabled={busy} onChange={() => toggle(p.promotion_id)} aria-label={`Добавить «${p.title}» в план`} />
+                </td>
+                <td className="px-3 py-2">
+                  <PromoTitle title={p.title} id={p.promotion_id} start={p.start} end={p.end} freeze={p.freeze} />
+                </td>
+                <td className="px-3 py-2">{p.participating ? <Badge tone="muted">участвует, не по плану</Badge> : 'не в плане'}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{rub(p.max_price)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{p.participating ? rub(p.current_price) : '—'}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{p.current_margin !== null ? pctText(p.current_margin) : '—'}</td>
+                <td className="px-3 py-2 text-xs">
+                  {p.whole_stock && 'весь остаток · '}
+                  {p.frozen ? 'заморожена' : p.boosting ? 'бустинг — выход только в кабинете Ozon' : ''}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  )
+}
+
+function PromoTitle({ title, id, start, end, freeze }: { title: string; id: string; start: string | null; end: string | null; freeze: string | null }) {
+  return (
+    <>
+      <Link href={`${PROMOTIONS}/${id}`} className="font-medium text-fg hover:text-accent">
+        {title}
+      </Link>
+      <div className="text-xs text-muted">
+        {fmtDayMsk(start)} – {fmtDayMsk(end)}
+        {freeze && ` · заморозка ${fmtMsk(freeze)}`}
+      </div>
+    </>
+  )
+}
+
+function StepLine({ s, plan, busy, onToggle, onPrice, onMove }: {
+  s: Step
+  plan: Plan
+  busy: boolean
+  onToggle: (id: string) => void
+  onPrice: (id: string, price: string | null) => void
+  onMove: (s: Step, dir: -1 | 1) => void
+}) {
+  const [own, setOwn] = useState(s.owner_price ?? '')
+  useEffect(() => setOwn(s.owner_price ?? ''), [s.owner_price])
+  const status = STEP_STATUS[s.status]
+  const commit = () => {
+    const v = own.trim().replace(',', '.')
+    if ((v || null) !== (s.owner_price ? String(Number(s.owner_price)) : null)) onPrice(s.promotion_id, v ? v : null)
+  }
+  const group = plan.steps.filter((x) => x.group === s.group && x.role === 'booster')
+  return (
+    <tr className="align-top" data-testid="ladder-step" data-status={s.status}>
+      <td className="px-3 py-2">
+        <input type="checkbox" checked disabled={busy} onChange={() => onToggle(s.promotion_id)} aria-label={`Убрать «${s.title}» из плана`} />
+      </td>
+      <td className="px-3 py-2">
+        <PromoTitle title={s.title} id={s.promotion_id} start={s.start} end={s.end} freeze={s.freeze} />
+        {s.participating && <div className="text-xs text-muted">участвует по {rub(s.current_price)}</div>}
+      </td>
+      <td className="px-3 py-2">
+        <div className="whitespace-nowrap">
+          {s.role === 'anchor' ? `Якорь цикла ${s.group}` : `Усиливающая · ступень ${s.position}`}
+        </div>
+        {s.role === 'booster' && group.length > 1 && (
+          <div className="mt-1 flex gap-1">
+            <Button size="sm" variant="ghost" disabled={busy || s.position === 2} onClick={() => onMove(s, -1)} aria-label="Раньше">
+              ↑
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy || s.position === group.length + 1} onClick={() => onMove(s, 1)} aria-label="Позже">
+              ↓
+            </Button>
+          </div>
+        )}
+      </td>
+      <td className="px-3 py-2 text-right tabular-nums">{rub(s.max_price)}</td>
+      <td className="px-3 py-2 text-right">
+        <div className="font-semibold tabular-nums" data-testid="ladder-step-price">
+          {rub(s.price)}
+        </div>
+        <input
+          value={own}
+          onChange={(e) => setOwn(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => e.key === 'Enter' && commit()}
+          placeholder="своя цена"
+          inputMode="decimal"
+          disabled={busy}
+          className="mt-1 h-8 w-28 rounded-lg border border-line bg-card px-2 text-right text-xs tabular-nums"
+          aria-label={`Своя цена в «${s.title}»`}
+        />
+      </td>
+      <td className="px-3 py-2 text-right tabular-nums">
+        <div>{pctText(s.margin)}</div>
+        <div className="text-xs text-muted">{rub(s.profit)} с 1 шт.</div>
+        {s.whole_stock_profit !== null && <div className="text-xs text-muted">весь остаток: {rub(s.whole_stock_profit)}</div>}
+      </td>
+      <td className="max-w-[18rem] px-3 py-2 text-xs">
+        <Badge tone={status.tone}>{status.label}</Badge>
+        {s.binding && <div className="mt-1 text-muted">{BINDING[s.binding]}</div>}
+        <div className="text-muted">
+          цель {rub(s.goal)} · потолок {rub(s.upper)}
+        </div>
+        {s.warnings.map((w) => (
+          <div key={w} className={s.status === 'forbidden' ? 'text-bad' : 'text-warn'}>
+            {w}
+          </div>
+        ))}
+      </td>
+    </tr>
+  )
+}
+
+// ---------- лента ----------
+
+function TimelinePanel({ plan, titles }: { plan: Plan; titles: Record<string, string> }) {
+  const top = Math.max(...plan.timeline.map((g) => Number(g.price)), Number(plan.price ?? 0)) || 1
+  const floor = Number(plan.thresholds?.floor ?? 0)
+  return (
+    <Panel
+      title="Цена покупателя по дням"
+      description="Если план выполнить: в каждый день — самая низкая цена из акций, где участвует товар, без акций — цена без скидок."
+      testid="ladder-timeline"
+    >
+      <ul className="space-y-2">
+        {plan.timeline.map((g) => (
+          <li key={g.start} className="grid grid-cols-1 gap-1 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]" data-testid="ladder-segment">
+            <div className="tabular-nums text-muted">{g.start === g.end ? fmtIsoDay(g.start) : `${fmtIsoDay(g.start)} – ${fmtIsoDay(g.end)}`}</div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`font-semibold tabular-nums ${g.below_floor ? 'text-bad' : ''}`}>{rub(g.price)}</span>
+                <span className="text-xs text-muted">{g.promotions.length ? g.promotions.map((p) => titles[p] ?? 'акция').join(', ') : 'без акций'}</span>
+                {g.anchor_broken && <Badge tone="warn">якорь не работает: ниже — акция не по плану</Badge>}
+                {g.below_floor && <Badge tone="bad">ниже границы</Badge>}
+                {g.gap && <Badge tone="muted">разрыв</Badge>}
+              </div>
+              <div className="mt-1 h-1.5 w-full rounded-full bg-soft" aria-hidden>
+                <div
+                  className={`h-1.5 rounded-full ${Number(g.price) < floor ? 'bg-bad' : 'bg-accent'}`}
+                  style={{ width: `${Math.max(4, Math.min(100, (Number(g.price) / top) * 100))}%` }}
+                />
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+// ---------- история ----------
+
+const REASON: Record<string, string> = { created: 'создан', edited: 'изменён', recalculated: 'пересчитан' }
+
+function HistoryPanel({ id, reload }: { id: string; reload: number }) {
+  const [open, setOpen] = useState(false)
+  const [data, setData] = useState<History | null>(null)
+  useEffect(() => {
+    if (!open) return
+    api.get<History>(`/promo-ladder/products/${id}/history`).then((r) => setData(r.data)).catch(() => setData({ versions: [], actions: [] }))
+  }, [open, id, reload])
+  return (
+    <Panel
+      title="История лесенки"
+      action={
+        <Button size="sm" variant="ghost" onClick={() => setOpen(!open)} data-testid="ladder-history-toggle">
+          {open ? 'Свернуть' : 'Показать'}
+        </Button>
+      }
+    >
+      {!open ? (
+        <p className="text-sm text-muted">Версии плана и отправленные в Ozon действия.</p>
+      ) : !data ? (
+        <Skeleton className="h-16" />
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2" data-testid="ladder-history">
+          <div>
+            <div className="mb-1 text-sm font-medium">Версии плана</div>
+            {data.versions.length === 0 ? (
+              <p className="text-sm text-muted">Плана ещё не сохраняли.</p>
+            ) : (
+              <ul className="space-y-1 text-sm">
+                {data.versions.map((v) => (
+                  <li key={v.id}>
+                    Версия {v.no} — {REASON[v.reason] ?? v.reason} {fmtMsk(v.created_at)}
+                    {v.closed_at && <span className="text-muted"> · лесенка закрыта {fmtMsk(v.closed_at)}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <div>
+            <div className="mb-1 text-sm font-medium">Отправлено в Ozon</div>
+            {data.actions.length === 0 ? (
+              <p className="text-sm text-muted">Пока ничего.</p>
+            ) : (
+              <ul className="space-y-1 text-sm">
+                {data.actions.map((a) => (
+                  <li key={a.id}>
+                    {fmtMsk(a.created_at)} — {a.title}: <span className={a.status === 'applied' ? 'text-ok' : 'text-warn'}>{a.message ?? a.status}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </Panel>
+  )
+}

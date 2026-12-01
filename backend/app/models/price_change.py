@@ -54,6 +54,9 @@ class PriceChange(Base):
     price_after: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     min_price_before: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     min_price_after: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # зачёркнутая цена: меняет только защитный подъём лесенки акций (9.2), вместе с ценой; иначе — пусто
+    old_price_before: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    old_price_after: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     is_dry_run: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     is_applied: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     status: Mapped[str] = mapped_column(String(16), nullable=False)

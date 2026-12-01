@@ -109,6 +109,13 @@ class UserSettings(Base):
     # «Внешний трафик» (шаг 11.1): префикс для метки UTM_CAMPAIGN из кабинета Ozon (vendor_org_<ID организации>) — свой
     # у каждого магазина; пусто — не задан, конструктор ссылок просит его указать
     traffic_utm_prefix: Mapped[str | None] = mapped_column(String(40))
+    # лесенка акций (шаг 9.2, docs/PROMO_LADDER.md): запас якоря над целевой ценой, %, шаг между ступенями, %;
+    # защитный подъём цены без скидок — запас над целевой, %, шаг, %, интервал, дней. Пусто — 3, 3, 10, 3, 3
+    ladder_anchor_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    ladder_step_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    ladder_raise_target_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    ladder_raise_step_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    ladder_raise_every_days: Mapped[int | None] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )

@@ -1,0 +1,222 @@
+// Лесенка акций (шаг 9.2, docs/PROMO_LADDER.md): типы ответов API `/promo-ladder` и подписи.
+export const LADDER_HREF = '/dashboard/products/promotions/ladder'
+
+export type LadderSettings = {
+  anchor_pct: string
+  step_pct: string
+  raise_target_pct: string
+  raise_step_pct: string
+  raise_every_days: number
+}
+
+export type ProductRef = { id: string; offer_id: string; name: string | null; ozon_sku: number | null }
+
+export type Thresholds = {
+  breakeven: string
+  floor: string
+  floor_by: 'margin' | 'cost' | 'profit'
+  target: string | null
+  anchor: string | null
+  raise_target: string | null
+}
+
+export type LadderPromo = {
+  promotion_id: string
+  title: string
+  start: string | null
+  end: string | null
+  freeze: string | null
+  max_price: string | null
+  participating: boolean
+  current_price: string | null
+  current_margin: string | null
+  whole_stock: boolean
+  boosting: boolean
+  frozen: boolean
+  in_plan: boolean
+}
+
+export type StepStatus = 'ok' | 'below_target' | 'forbidden' | 'frozen' | 'ended'
+export type Step = {
+  promotion_id: string
+  title: string
+  start: string | null
+  end: string | null
+  freeze: string | null
+  max_price: string | null
+  participating: boolean
+  current_price: string | null
+  whole_stock: boolean
+  group: number
+  role: 'anchor' | 'booster'
+  position: number
+  order: number | null
+  goal: string | null
+  upper: string | null
+  auto_price: string | null
+  owner_price: string | null
+  price: string | null
+  binding: 'anchor_goal' | 'step' | 'ozon' | 'base' | 'owner' | null
+  status: StepStatus
+  margin: string | null
+  profit: string | null
+  discount_pct: string | null
+  whole_stock_profit: string | null
+  warnings: string[]
+}
+
+export type TodoKind = 'join' | 'update' | 'leave' | 'cabinet' | 'wait' | 'raise'
+export type Todo = {
+  kind: TodoKind
+  promotion_id: string | null
+  title: string
+  reason: string
+  price: string | null
+  current: string | null
+  old_price: string | null
+  deadline: string | null
+  best_before: string | null
+  due_at: string | null
+  urgent: boolean
+  deep: boolean
+  step_no: number | null
+  steps_total: number | null
+  sendable: boolean
+  ready: boolean
+}
+
+export type Segment = {
+  start: string
+  end: string
+  price: string
+  promotions: string[]
+  lowest: string | null
+  below_floor: boolean
+  anchor_broken: boolean
+  gap: boolean
+}
+
+export type Plan = {
+  product: ProductRef
+  price: string | null
+  old_price: string | null
+  cost: string | null
+  on_hand: number
+  now_price: string | null
+  thresholds: Thresholds | null
+  settings: LadderSettings
+  has_ladder: boolean
+  version_no: number | null
+  saved_at: string | null
+  recommended: boolean
+  stale: string[]
+  problem: string | null
+  promos: LadderPromo[]
+  steps: Step[]
+  todo: Todo[]
+  timeline: Segment[]
+}
+
+export type OverviewTab = 'due' | 'active' | 'can_start' | 'stale' | 'raise' | 'all'
+export type OverviewRow = {
+  product: ProductRef
+  price: string | null
+  has_ladder: boolean
+  version_no: number | null
+  saved_at: string | null
+  steps: number
+  promos: number
+  ready: number
+  urgent: number
+  next: Todo | null
+  stale: boolean
+  raising: boolean
+  can_start: boolean
+  target: string | null
+  anchor: string | null
+  floor: string | null
+  problem: string | null
+}
+export type Overview = { tab: OverviewTab; counts: Record<OverviewTab, number>; items: OverviewRow[]; settings: LadderSettings }
+
+export type ActionStatus = 'preview' | 'blocked' | 'stale' | 'sending' | 'applied' | 'rejected' | 'failed' | 'unknown' | 'skipped'
+export type LadderAction = {
+  id: string
+  product_id: string
+  kind: string
+  promotion_id: string | null
+  title: string
+  price: string | null
+  old_price: string | null
+  current: string | null
+  status: ActionStatus
+  errors: string[]
+  warnings: string[]
+  message: string | null
+  created_at: string
+  finished_at: string | null
+}
+export type PreviewResult = {
+  batch_id: string
+  created_at: string
+  expires_at: string
+  items: LadderAction[]
+  applicable: number
+  confirmation: 'confirm' | 'word' | null
+}
+export type ApplyResult = { batch_id: string; items: LadderAction[]; counts: Record<string, number> }
+export type History = {
+  versions: { id: string; no: number; created_at: string; reason: string; note: string | null; closed_at: string | null }[]
+  actions: LadderAction[]
+}
+
+/** Действие для отправки: товар, что сделать, акция (у подъёма цены без скидок — нет). */
+export type ActionItem = { product_id: string; kind: TodoKind; promotion_id: string | null }
+
+export const STEP_STATUS: Record<StepStatus, { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted' }> = {
+  ok: { label: 'выше целевой', tone: 'ok' },
+  below_target: { label: 'ниже целевой', tone: 'warn' },
+  forbidden: { label: 'нельзя', tone: 'bad' },
+  frozen: { label: 'заморожена', tone: 'muted' },
+  ended: { label: 'закончилась', tone: 'muted' },
+}
+
+/** Какой порог задал цену ступени (docs/PROMO_LADDER.md, п. 4). */
+export const BINDING: Record<NonNullable<Step['binding']>, string> = {
+  anchor_goal: 'цель якоря: целевая + запас',
+  step: 'шаг ниже предыдущей ступени',
+  ozon: 'потолок Ozon — цена входа',
+  base: 'ниже цены без скидок',
+  owner: 'ваша цена',
+}
+
+export const FLOOR_BY: Record<Thresholds['floor_by'], string> = {
+  margin: 'маржа «низкой маржи» из настроек',
+  cost: 'себестоимость с НДС + 5 %',
+  profit: 'минимальная допустимая прибыль',
+}
+
+export const ACTION_STATUS: Record<ActionStatus, { label: string; tone: 'ok' | 'warn' | 'bad' | 'muted' | 'accent' }> = {
+  preview: { label: 'можно отправить', tone: 'accent' },
+  blocked: { label: 'нельзя', tone: 'bad' },
+  stale: { label: 'данные изменились', tone: 'warn' },
+  sending: { label: 'отправляется', tone: 'muted' },
+  applied: { label: 'сделано', tone: 'ok' },
+  rejected: { label: 'отказ', tone: 'bad' },
+  failed: { label: 'ошибка', tone: 'bad' },
+  unknown: { label: 'могло примениться', tone: 'warn' },
+  skipped: { label: 'не отправлено', tone: 'muted' },
+}
+
+/** «05.12 14:00» по Москве. */
+export const fmtMsk = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Moscow' })
+    : '—'
+
+/** «05.12» по Москве. */
+export const fmtDayMsk = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Moscow' }) : '—'
+
+/** «2026-12-05» → «05.12». */
+export const fmtIsoDay = (d: string) => d.split('-').reverse().slice(0, 2).join('.')

@@ -83,6 +83,13 @@ export const NAV: NavSection[] = [
         href: '/dashboard/products/promotions',
         label: 'Акции',
         description: 'Маржа в акции, вход и выход, добавленные Ozon сами, история участия',
+        children: [
+          {
+            href: '/dashboard/products/promotions/ladder',
+            label: 'Рекомендуемые акции',
+            description: 'Лесенка: по какой цене входить в акции, когда поднять цену или выйти',
+          },
+        ],
       },
       {
         href: '/dashboard/products/discounts',

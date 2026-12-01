@@ -18,12 +18,13 @@ import { api, errorMessage } from '@/lib/api'
 import { MARGIN_TEXT, fmtDate, type AutoAddedResponse, type AutoAddedRow, type Promotion } from '@/lib/promotions'
 import { SortTh, num, useSort } from '@/components/table'
 import { useReturnState } from '@/lib/return-to'
+import { LADDER_HREF } from '@/lib/promo-ladder'
 
 type SyncStatus = {
   has_active_key: boolean
   promotions: { last_run: { status: string; error: string | null } | null; last_success_at: string | null }
 }
-type Tab = 'all' | 'auto' | 'history'
+type Tab = 'all' | 'auto' | 'history' | 'ladder'
 type Show = 'available' | 'participating' | 'not_participating' | 'ended'
 const SHOWS: Show[] = ['available', 'participating', 'not_participating', 'ended']
 
@@ -150,11 +151,13 @@ function Promotions() {
         <Tabs
           label="Акции"
           value={tab}
-          onChange={(t) => go(t === 'all' ? {} : { tab: t })}
+          onChange={(t) => (t === 'ladder' ? router.push(LADDER_HREF) : go(t === 'all' ? {} : { tab: t }))}
           items={[
             { value: 'all', label: 'Список акций', count: counts.available },
             { value: 'auto', label: 'Добавлены автоматически', count: autoCount, tone: 'warn' },
             { value: 'history', label: 'История участия' },
+            // лесенка акций (шаг 9.2) — своя страница
+            { value: 'ladder', label: 'Рекомендуемые акции' },
           ]}
           itemTestid={(t) => `tab-${t}`}
         />

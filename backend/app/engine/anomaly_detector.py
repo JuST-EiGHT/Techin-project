@@ -58,6 +58,7 @@ REPORT_ERROR = "report_error"  # отчёт XLSX не удалось переч�
 MISSING_COST = "missing_cost"  # продажи без себестоимости — прибыль по ним не посчитать (правило 5)
 DEEPLINK_EXPIRING = "deeplink_expiring"  # ссылка с диплинком скоро перестанет работать — 30 дней без переходов (11.2)
 DISCOUNT_REQUEST = "discount_request"  # заявка покупателя на скидку ждёт решения; скоро истечёт — красная (4.3a)
+PROMO_LADDER = "promo_ladder"  # лесенка акций: пора войти в ступень, поднять цену или выйти, шаг подъёма (9.2)
 
 # группа — для фильтров и настроек уведомлений (7.2, 7.3): товары, акции, деньги, данные (10.5)
 GROUPS = {
@@ -68,6 +69,7 @@ GROUPS = {
     SYNC_PROBLEM: "data", ACCRUAL_GAPS: "data", REPORT_ERROR: "data", MISSING_COST: "data",
     DEEPLINK_EXPIRING: "traffic",
     DISCOUNT_REQUEST: "promo",
+    PROMO_LADDER: "promo",
 }
 TYPES = tuple(GROUPS)
 # финансовые проблемы — «Финансы → Обзор» (10.22): деньги (выплаты, банк, разрыв, операции без статьи) и данные, без
@@ -843,6 +845,38 @@ def discount_requests(items: list[DiscountItem], now: datetime, th: Thresholds) 
                      "name": it.name, "quantity": it.quantity, "loss": it.loss,
                      "end_at": it.end_at.isoformat() if it.end_at else None,
                      "unit_profit": None if it.unit_profit is None else str(it.unit_profit)},
+        ))
+    return check
+
+
+@dataclass(frozen=True)
+class LadderItem:
+    """Напоминание лесенки акций (шаг 9.2): действие из «Что сделать» товара, которое можно отправить, или план
+    устарел (kind = "stale")."""
+
+    product_id: uuid.UUID
+    offer_id: str | None
+    name: str | None
+    kind: str  # join | update | leave | cabinet | raise | stale
+    promo_key: str | None
+    title: str  # что сделать — коротко
+    reason: str
+    price: Decimal | None = None
+    deadline: datetime | None = None
+    urgent: bool = False
+
+
+def ladder_reminders(items: list[LadderItem]) -> Check:
+    """Каждое действие лесенки, которое пора сделать, — свой пункт; до срока меньше суток (или товар в минус без
+    акций) — красный, новой записью. Сделали — закрывается."""
+    check = Check(PROMO_LADDER)
+    for it in items:
+        check.findings.append(Finding(
+            PROMO_LADDER, f"ladder:{it.product_id}:{it.kind}:{it.promo_key or 'price'}", RED if it.urgent else YELLOW,
+            product_id=it.product_id, metric_after=it.price,
+            details={"kind": it.kind, "promotion_id": it.promo_key, "title": it.title, "reason": it.reason,
+                     "offer_id": it.offer_id, "name": it.name,
+                     "deadline": it.deadline.isoformat() if it.deadline else None},
         ))
     return check
 

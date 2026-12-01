@@ -58,3 +58,9 @@ from app.models.referral import (  # noqa: F401
     ReferralProgram,
     ReferralReward,
 )
+from app.models.promo_ladder import (  # noqa: F401
+    PromoLadder,
+    PromoLadderAction,
+    PromoLadderStep,
+    PromoLadderVersion,
+)

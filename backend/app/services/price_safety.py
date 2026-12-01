@@ -100,6 +100,7 @@ class PriceCheck:
     new_min_price: Decimal | None = None
     current_min_price: Decimal | None = None
     current_old_price: Decimal | None = None  # цена до скидки (зачёркнутая); 0 — не задана
+    new_old_price: Decimal | None = None  # новая зачёркнутая — только защитный подъём лесенки акций (9.2)
     cost_with_vat: Decimal | None = None  # себестоимость на сегодня × НДС поставщика; None — не задана
     commission_pct: Decimal | None = None
     median_price: Decimal | None = None  # медиана цены по дням за 30 дней; None — мало данных
@@ -191,6 +192,14 @@ class PriceSafetyChecker:
 
         cur, cur_min = positive(c.current_price), positive(c.current_min_price)
         old = positive(c.current_old_price)
+        new_old = positive(c.new_old_price)
+        if new_old is not None:  # зачёркнутая меняется вместе с ценой (лесенка, 9.2): цена — ниже новой
+            if new is not None and new_old <= new:
+                r.errors.append(
+                    f"Новая зачёркнутая цена ({rub(new_old)}) должна быть выше новой цены ({rub(new)}) — иначе Ozon "
+                    "не примет."
+                )
+            old = new_old
         ceiling = old - CENT if old is not None else None  # цена должна быть ниже зачёркнутой
         rb = c.rollback
         if cur is None:
@@ -364,6 +373,7 @@ class Proposal:
     new_price: Decimal | None = None
     new_min_price: Decimal | None = None
     rollback: Rollback | None = None
+    new_old_price: Decimal | None = None  # лесенка акций (9.2): новая зачёркнутая вместе с ценой
 
 
 async def median_prices(
@@ -453,7 +463,7 @@ async def gather(
         out.append(PriceCheck(
             offer_id=p.product.offer_id, new_price=p.new_price, new_min_price=p.new_min_price,
             current_price=snap.price if snap else None, current_min_price=snap.min_price if snap else None,
-            current_old_price=snap.old_price if snap else None,
+            current_old_price=snap.old_price if snap else None, new_old_price=p.new_old_price,
             cost_with_vat=cost, commission_pct=snap.commission_pct if snap else None,
             median_price=medians.get(p.product.id), last_change_at=last.get(p.product.id), rollback=p.rollback,
             product_id=p.product.id,

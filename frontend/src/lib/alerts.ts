@@ -15,6 +15,7 @@ export type AlertSection =
   | 'payouts'
   | 'auto_promo'
   | 'discounts'
+  | 'ladder'
   | 'prices'
   | 'data'
   | 'traffic'
@@ -81,6 +82,7 @@ export const SECTIONS: { value: AlertSection; label: string; hint: string; soon?
   { value: 'payouts', label: 'Выплаты Ozon и банк', hint: 'выплата не пришла, разошлась с прогнозом, не дошла до счёта' },
   { value: 'auto_promo', label: 'Автодобавление в акцию', hint: 'Ozon сам добавил товар в акцию' },
   { value: 'discounts', label: 'Заявки на скидку', hint: 'покупатель просит скидку; заявка скоро истечёт' },
+  { value: 'ladder', label: 'Лесенка акций', hint: 'пора войти в ступень, поднять цену в акции или выйти, шаг подъёма цены' },
   { value: 'prices', label: 'Изменения цен', hint: 'цена или комиссия Ozon изменились за 7 дней' },
   { value: 'data', label: 'Синхронизация и отчёты', hint: 'ключ не принят, данные не обновляются, пропуски, отчёты с ошибкой' },
   { value: 'traffic', label: 'Внешний трафик', hint: 'ссылка с диплинком скоро перестанет работать — откройте её' },
