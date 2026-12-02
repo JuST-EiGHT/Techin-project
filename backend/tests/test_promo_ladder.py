@@ -17,7 +17,7 @@ from decimal import Decimal as D
 import httpx
 import pytest
 import respx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.core.config import settings
 from app.integrations.ozon import client as client_mod
@@ -129,6 +129,14 @@ class LadderOzon:
         for pid in body["product_ids"]:
             self.members.get(body["action_id"], {}).pop(int(pid), None)
         return httpx.Response(200, json={"product_ids": body["product_ids"]})
+
+
+@pytest.fixture(autouse=True)
+async def foreign_keys(sessions):
+    """Внешние ключи — как в Postgres: SQLite по умолчанию их не проверяет, и ошибка порядка записи (ступени раньше
+    версии) прошла тесты, а на Postgres сохранение плана падало (проверка в браузере 02.12.2026)."""
+    async with sessions() as db:
+        await db.execute(text("PRAGMA foreign_keys=ON"))
 
 
 @pytest.fixture

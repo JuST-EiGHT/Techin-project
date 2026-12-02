@@ -381,6 +381,7 @@ async def save(db: AsyncSession, user_id: uuid.UUID, product_id: uuid.UUID, choi
         basis=plan_basis(data, [c.key for c in choices]), note=(note or "").strip() or None,
     )
     db.add(version)
+    await db.flush()  # версия — раньше ступеней: в Postgres внешний ключ ступени проверяется сразу (в SQLite тестов — нет)
     order = {c.key: c.order for c in choices}
     for st in plan.steps:
         db.add(PromoLadderStep(

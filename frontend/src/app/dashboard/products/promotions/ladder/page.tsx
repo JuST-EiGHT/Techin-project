@@ -529,6 +529,7 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
   // условия акции (9.2a): плашки — у строки, всё остальное — в панели справа, с бустингом этого товара
   const [termsOf, setTermsOf] = useState<string | null>(null)
   const terms = Object.fromEntries(plan.promos.map((p) => [p.promotion_id, p]))
+  const floor = plan.thresholds ? Number(plan.thresholds.floor) : null
   const others = plan.promos.filter((p) => !steps.has(p.promotion_id))
   const toggle = (id: string) =>
     onChange(choices.some((c) => c.promotion_id === id) ? choices.filter((c) => c.promotion_id !== id) : [...choices, { promotion_id: id, order: null, price: null }])
@@ -597,8 +598,16 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
                 <td className="px-3 py-2 text-right tabular-nums">{p.participating ? rub(p.current_price) : '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p.current_margin !== null ? pctText(p.current_margin) : '—'}</td>
                 <td className="px-3 py-2 text-xs">
-                  {p.whole_stock && 'весь остаток · '}
-                  {p.frozen ? 'заморожена' : p.boosting ? 'бустинг — выход только в кабинете Ozon' : ''}
+                  {[
+                    p.whole_stock && 'весь остаток',
+                    p.frozen ? 'заморожена' : p.boosting ? 'бустинг — выход только в кабинете Ozon' : null,
+                    // почему не в плане: Ozon разрешает цену ниже нижней границы — такую ступень лесенка не ставит
+                    !p.participating && floor !== null && p.max_price !== null && Number(p.max_price) < floor
+                      ? `ниже границы ${rub(plan.thresholds!.floor)} — нельзя`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </td>
               </tr>
             ))}
