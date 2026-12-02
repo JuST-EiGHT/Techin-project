@@ -124,7 +124,7 @@ export function Recommendations({ productId, limit = 5 }: { productId?: string; 
                     {r.money !== null && (
                       <span className="rounded-full bg-warn/10 px-2 py-0.5 text-xs font-medium text-warn" data-testid="rec-money">
                         ≈ {rubles(r.money)}
-                        {r.money_label ? ` — ${r.money_label}` : ''}
+                        {r.money_label ? ` · ${r.money_label}` : ''}
                       </span>
                     )}
                   </div>

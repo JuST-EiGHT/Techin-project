@@ -451,8 +451,8 @@ export default function TaxesPage() {
                   <input aria-label="Ставка налога" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} className={input} />
                   {current.key !== 'custom' && form && current.default_rates[form] && (
                     <span className="mt-1 block text-xs text-faint">
-                      Стандартная — {num(current.default_rates[form]!)} %
-                      {current.min_rate && `, минимальный налог — ${num(current.min_rate)} % от дохода`}. В вашем регионе может быть
+                      Стандартная: {num(current.default_rates[form]!)} %
+                      {current.min_rate && `, минимальный налог: ${num(current.min_rate)} % от дохода`}. В вашем регионе может быть
                       пониженная — укажите её.
                       {current.key === 'osn' && form === 'ip' && ' У ИП на ОСН это НДФЛ: шкала прогрессивная — укажите свою ставку.'}
                     </span>

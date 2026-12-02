@@ -96,7 +96,7 @@ function SalesWeek({ from, to, testid }: { from: string | null; to: string | nul
 
 const rowTone = (hit: boolean) => (hit ? 'bg-accent/10' : '')
 
-const pct = (v: string | null) => (v === null ? '' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} %`)
+const pct = (v: string | null) => (v === null ? '' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} %`.replace('-', '−'))
 
 // ---------- график по неделям ----------
 

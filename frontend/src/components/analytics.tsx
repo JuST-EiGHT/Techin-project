@@ -369,7 +369,7 @@ function MetricTooltip({ active, payload, metric, data, drill }: { active?: bool
           {pointTitle(point.prev, g)}: {formatMetric(point.prev[metric], meta.format)}
         </div>
       )}
-      {missing > 0 && <div className="text-faint">{missing === point.days ? 'нет данных' : `без данных — ${daysWord(missing)}`}</div>}
+      {missing > 0 && <div className="text-faint">{missing === point.days ? 'нет данных' : `без данных: ${daysWord(missing)}`}</div>}
       {events.length > 0 && (
         <div className="mt-1.5 border-t border-line pt-1.5" data-testid="tip-events">
           {events.slice(0, TIP_EVENTS).map((e, i) => (

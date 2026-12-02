@@ -358,7 +358,7 @@ async def apply_join(
     warn = [r for it in resp.get("warnings") or [] if isinstance(it, dict) and (r := str(it.get("reason") or "").strip())]
     _record(db, user_id, t, action, APPLIED, preview, ozon_request=req, ozon_response=resp, request=request)
     await db.commit()
-    message = (f"Товар добавлен в акцию по {rub(price)}" if action == JOIN else f"Цена в акции — {rub(price)}") + "."
+    message = (f"Товар добавлен в акцию по {rub(price)}" if action == JOIN else f"Цена в акции: {rub(price)}") + "."
     return {**preview, "applied": True, "warnings": preview["warnings"] + warn, "message": message}
 
 

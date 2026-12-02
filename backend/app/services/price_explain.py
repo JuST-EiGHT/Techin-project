@@ -52,7 +52,7 @@ def _logistics(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
         return f"По начислениям Ozon: {rub(amount)} на проданную штуку."
     ps, t = f.per_sale, f.trips
     head = (f"Доставка до покупателя за {f.days} дн. (логистика, последняя миля, упаковка): {rub(t.forward)} за "
-            f"{t.trips} {plural(t.trips, 'отправку', 'отправки', 'отправок')} — {rub(ps.per_trip)} за одну.")
+            f"{t.trips} {plural(t.trips, 'отправку', 'отправки', 'отправок')}: {rub(ps.per_trip)} за одну.")
     return f"{head} {_buyout(ps, t)}: {_n(ps.trips_per_sale)} отправки на одну продажу. " \
            f"{rub(ps.per_trip)} × {_n(ps.trips_per_sale)} ≈ {rub(amount)}."
 
@@ -77,7 +77,7 @@ def _returns(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
                 "на проданную штуку, оценка.")
     ps, t = f.per_sale, f.trips
     if ps.per_back is None or (not ps.smoothed and not t.backs):
-        return f"За {f.days} дн. невыкупов и возвратов не было ({t.sold} из {t.trips} выкуплено) — {rub(amount)}."
+        return f"За {f.days} дн. невыкупов и возвратов не было ({t.sold} из {t.trips} выкуплено): {rub(amount)}."
     if ps.per_back_shop:
         one = f"У товара невыкупов за {f.days} дн. не было — один невыкуп или возврат берём средним по магазину: " \
               f"{rub(ps.per_back)}."
@@ -92,7 +92,7 @@ def _returns(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
 def _storage(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
     src, f = inputs.sources.get("storage") or "", inputs.facts
     if own := _own(src):
-        return f"Хранение на 1 шт. — {own}: {rub(amount)}."
+        return f"Хранение на 1 шт. ({own}): {rub(amount)}."
     if src.startswith("по отчёту") and f is not None and f.storage_total is not None:
         return (f"По отчёту Ozon «Стоимость размещения по товарам»: хранение товара за {f.days} дн. — "
                 f"{rub(f.storage_total)} ÷ {f.qty} {plural(f.qty, 'проданную штуку', 'проданные штуки', 'проданных штук')} "
@@ -107,7 +107,7 @@ def _ad(ctx: PricingContext, inputs: Inputs, price: Decimal, amount: Decimal) ->
     share, src, f = inputs.ad_pct, inputs.sources.get("ad_pct") or "", inputs.facts
     calc_text = _of_price(price, share, amount)
     if own := _own(src):
-        return f"Реклама — {own}, вместо начислений Ozon: {calc_text}"
+        return f"Реклама ({own}), вместо начислений Ozon: {calc_text}"
     if f is not None and inputs.ad_own_pct is not None and inputs.ad_shared_pct is not None:
         return (f"По начислениям за {f.days} дн.: реклама товара («Звёздные товары» и др.) — {_p(inputs.ad_own_pct)} его "
                 f"продаж, реклама без товара (оплата за клик и за заказ — Ozon начисляет её по кампании) — "
@@ -130,7 +130,7 @@ def explain(ctx: PricingContext, inputs: Inputs, b: calc.Breakdown) -> dict[str,
         "cost": (f"Себестоимость из справочника: {rub(inputs.cost)} без НДС × {num(inputs.supplier_vat)} (НДС "
                  f"поставщика) = {rub(b.cost)}." if inputs.sources.get("cost") != YOURS
                  else f"Ваша себестоимость для расчёта: {rub(inputs.cost)} × {num(inputs.supplier_vat)} = {rub(b.cost)}."),
-        "profit": (f"Цена минус все строки выше — {rub(b.profit)}, маржа {_p(b.margin or 0)} от цены."
+        "profit": (f"Цена минус все строки выше: {rub(b.profit)}, маржа {_p(b.margin or 0)} от цены."
                    + (f" Налог на прибыль {pct(t.profit_tax_pct)} — после него {rub(b.net)}." if b.profit_tax > 0 else "")),
     }
     if b.acquiring:
@@ -145,11 +145,11 @@ def explain(ctx: PricingContext, inputs: Inputs, b: calc.Breakdown) -> dict[str,
     if b.storage:
         out["storage"] = _storage(ctx, inputs, b.storage)
     if b.other:
-        out["other"] = f"Прочие расходы на 1 шт. — {_own(inputs.sources.get('other')) or 'ваши'}: {rub(b.other)}."
+        out["other"] = f"Прочие расходы на 1 шт. ({_own(inputs.sources.get('other')) or 'ваши'}): {rub(b.other)}."
     if b.vat:
         out["vat"] = (f"НДС с продаж {pct(t.vat_pct)} входит в цену"
                       + (": к уплате — за вычетом НДС поставщика и НДС в услугах Ozon" if t.vat_deduct else "")
                       + f". {rub(b.vat)}.")
     if b.income_tax:
-        out["income_tax"] = (f"{t.title}: {pct(t.income_tax_pct)} от выручки без НДС — {rub(b.income_tax)}.")
+        out["income_tax"] = (f"{t.title}: {pct(t.income_tax_pct)} от выручки без НДС: {rub(b.income_tax)}.")
     return out

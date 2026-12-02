@@ -36,8 +36,8 @@ def test_price_below_min_why_with_numbers():
                 unit_profit=D("-40.5"))
     [r] = rec.recommend(inputs(p))
     assert (r.kind, r.key, r.title) == (rec.PRICE, f"price:{p.product.id}", "Проверить цену A-1")
-    assert r.why == ("Цена 900 ₽ ниже минимальной 1 050 ₽ — маржа −4,5 %, с каждой продажи минус 40,50 ₽; продаётся 2 "
-                     "шт. в день. Без убытка — от 1 050 ₽ (+16,7 %), целевая — 1 200 ₽.")
+    assert r.why == ("Цена 900 ₽ ниже минимальной 1 050 ₽, маржа −4,5 %, с каждой продажи минус 40,50 ₽; продаётся 2 "
+                     "шт. в день. Без убытка: от 1 050 ₽ (+16,7 %), целевая: 1 200 ₽.")
     assert r.money == D("2430.00") and r.money_label == "убыток за 30 дней"  # 40,5 ₽ × 2 шт. × 30 дней
     assert r.link == f"/dashboard/products/prices?product={p.product.id}" and "калькулятор минимальной цены" in r.basis
     assert rec.recommend(inputs(product(price=D("1100"), min_price=D("1050")))) == []  # цена не ниже — нет

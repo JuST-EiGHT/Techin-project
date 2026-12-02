@@ -505,8 +505,8 @@ def to_xlsx(data: dict) -> bytes:
     notes = [
         f"Планирование поставок — {data['today']:%d.%m.%Y}",
         "",
-        f"Запас после поставки: на {prm['target_days']} дн. продаж, страховой — {prm['safety_days']} дн.; поставка в "
-        f"пути: {prm['lead_time_days']} дн.; минимум в поставке в кластер — {data['min_qty']} шт. (довозим, если запаса "
+        f"Запас после поставки: на {prm['target_days']} дн. продаж, страховой: {prm['safety_days']} дн.; поставка в "
+        f"пути: {prm['lead_time_days']} дн.; минимум в поставке в кластер: {data['min_qty']} шт. (довозим, если запаса "
         f"хватит не больше чем на {data.get('topup_days', engine.DEFAULT_TOPUP_DAYS)} дн., иначе в кластер не везём).",
         f"Срочно — запаса меньше чем на {t['critical']} дн., скоро — меньше чем на {t['low']} дн.",
         "",
@@ -520,7 +520,7 @@ def to_xlsx(data: dict) -> bytes:
         "(FBS / rFBS) — по заказам за период планирования.",
         "Уже в планах — в открытых планах поставки сервиса; уже в заявках — в заявках Ozon, которые ещё готовятся. "
         "Нужно ещё = отправить − в планах − в заявках.",
-        f"Итого: в Ozon — {supply} шт., закупить на свои склады — {purchase} шт.",
+        f"Итого: в Ozon {supply} шт., закупить на свои склады {purchase} шт.",
     ]
     total = ["Итого", None, None, None, None, None, supply + purchase, None, None, None, None, None, None, None, None,
              None, sum(i["still_needed"] for i in items)]

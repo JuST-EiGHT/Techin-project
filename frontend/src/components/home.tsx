@@ -100,7 +100,7 @@ export function KeyFigures({ data, taxSet, costLabel, fourth = 'orders', query }
         {t.ordered_amount !== null && (
           <Hint>
             <span title="Сумма заказов за период по дню заказа (без отмен). Выручка выше — по доставленным: Ozon начисляет её, когда покупатель получил товар">
-              по заказам — <span data-testid="figure-ordered-amount">{formatMetric(t.ordered_amount, 'rub')}</span>
+              по заказам: <span data-testid="figure-ordered-amount">{formatMetric(t.ordered_amount, 'rub')}</span>
             </span>
           </Hint>
         )}
@@ -126,8 +126,8 @@ export function KeyFigures({ data, taxSet, costLabel, fourth = 'orders', query }
             {byProducts
               ? 'до налога, как в «Прибыли по товарам»'
               : taxSet
-                ? 'до налога — в прошлом периоде налог не посчитан'
-                : 'до налога — налог не задан'}
+                ? 'до налога: в прошлом периоде налог не посчитан'
+                : 'до налога: налог не задан'}
           </Hint>
         )}
         <Sparkline values={series('profit')} zero tone={profit !== null && profit < 0 ? 'bad' : 'ok'} testid="spark-profit" />
@@ -144,7 +144,7 @@ export function KeyFigures({ data, taxSet, costLabel, fourth = 'orders', query }
         <Hint>{noData('margin') ?? was('margin') ?? ''}</Hint>
         {data.margin_before_tax != null && (
           <Hint>
-            <span data-testid="figure-margin-before-tax">до налога — {formatMetric(data.margin_before_tax, 'pct')}</span>
+            <span data-testid="figure-margin-before-tax">до налога: {formatMetric(data.margin_before_tax, 'pct')}</span>
           </Hint>
         )}
         {margin !== null && (
@@ -154,7 +154,7 @@ export function KeyFigures({ data, taxSet, costLabel, fourth = 'orders', query }
             ) : margin < low ? (
               <Hint tone="warn">ниже порога низкой маржи {String(low).replace('.', ',')} %</Hint>
             ) : target !== null ? (
-              <Hint>{margin >= target ? `цель ${String(target).replace('.', ',')} % достигнута` : `до цели ${String(target).replace('.', ',')} % — ${pp(target - margin)}`}</Hint>
+              <Hint>{margin >= target ? `цель ${String(target).replace('.', ',')} % достигнута` : `до цели ${String(target).replace('.', ',')} %: ${pp(target - margin)}`}</Hint>
             ) : null}
           </span>
         )}

@@ -50,7 +50,7 @@ function presetRange(p: Exclude<Preset, 'custom'>, today: string) {
   return { from: monthStart(today, -back), to: monthEnd(today, 0) }
 }
 
-const num = (v: string | number | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }))
+const num = (v: string | number | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−'))
 const sum = (...v: string[]) => String(v.reduce((a, x) => a + Number(x), 0))
 
 function periodTitle(p: CashFlowPeriod, granularity: CashFlow['granularity']): string {

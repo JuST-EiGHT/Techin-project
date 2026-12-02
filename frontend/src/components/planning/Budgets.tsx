@@ -36,7 +36,7 @@ const GRANULARITY: { value: BudgetGranularity; label: string }[] = [
   { value: 'year', label: 'Год' },
 ]
 const SOURCE: Record<BudgetVersion['source'], string> = { manual: 'вручную', import: 'из файла', last_year: 'как в прошлом году', prev_period: 'как прошлый период' }
-const num = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 0 }))
+const num = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 0 }).replace('-', '−'))
 const pctText = (c: BudgetCell) => (c.pct === null ? '' : ` · ${Number(c.pct) > 0 ? '+' : ''}${Number(c.pct).toLocaleString('ru-RU')} %`)
 const factEnd = (p: BudgetPeriod, today: string) => (p.date_to > today ? today : p.date_to)
 
@@ -133,7 +133,7 @@ function PlanEditor({ editing, granularity, onClose, onSaved }: { editing: Editi
         </label>
         {granularity !== 'month' && months.some((m) => m.plan !== null) && (
           <p className="text-xs text-muted">
-            Сейчас по месяцам: {months.map((m) => `${fmtDay(m.month).slice(3)} — ${num(m.plan)}`).join(', ')}
+            Сейчас по месяцам: {months.map((m) => `${fmtDay(m.month).slice(3)}: ${num(m.plan)}`).join(', ')}
           </p>
         )}
         <FormError message={error} />
@@ -206,7 +206,7 @@ function FillDialog({ year, onClose, onDone }: { year: number; onClose: () => vo
     setBusy(true)
     try {
       const { data } = await api.post<FillResult>('/planning/budgets/fill', body(false))
-      onDone(`План заполнен по факту: изменено месяцев — ${data.changed}.`)
+      onDone(`План заполнен по факту, изменено месяцев: ${data.changed}.`)
     } catch (err) {
       setError(errorMessage(err))
       setBusy(false)
@@ -249,8 +249,8 @@ function FillDialog({ year, onClose, onDone }: { year: number; onClose: () => vo
         {preview && (
           <div className="rounded-lg border border-line p-3" data-testid="fill-preview">
             <p>
-              По факту {fmtDay(preview.from)} — {fmtDay(preview.to)}: изменится месяцев — <b>{preview.changed}</b>
-              {preview.kept > 0 && <span className="text-muted">; уже есть свой план — {preview.kept}</span>}.
+              По факту {fmtDay(preview.from)}–{fmtDay(preview.to)} изменится месяцев: <b>{preview.changed}</b>
+              {preview.kept > 0 && <span className="text-muted">; уже есть свой план: {preview.kept}</span>}.
             </p>
             {preview.examples.length > 0 && (
               <ul className="mt-1 space-y-0.5 text-xs text-muted">
@@ -616,7 +616,7 @@ function Scenarios({ version }: { version: number }) {
                   <div className={`text-lg font-bold tabular-nums ${s.end_balance !== null && Number(s.end_balance) < 0 ? 'text-bad' : ''}`}>{s.end_balance === null ? '—' : rub(s.end_balance)}</div>
                   {s.min_balance !== null && (
                     <div className="text-xs text-muted">
-                      минимум {rub(s.min_balance)} — {fmtDay(s.min_day)}
+                      минимум {rub(s.min_balance)} ({fmtDay(s.min_day)})
                     </div>
                   )}
                   <div className={`mt-1 text-xs ${gap ? 'text-bad' : 'text-ok'}`} data-testid="scenario-gap">

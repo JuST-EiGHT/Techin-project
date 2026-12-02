@@ -120,7 +120,7 @@ async def verify(db: AsyncSession, user_id: uuid.UUID, conn_id: uuid.UUID) -> tu
     conn.accounts = _accounts_json(access.accounts)
     conn.expires_at = access.expires_at or conn.expires_at
     await db.flush()
-    return True, f"{title}: доступ есть, счетов — {len(access.accounts)}", conn
+    return True, f"{title}: доступ есть, счетов: {len(access.accounts)}", conn
 
 
 async def disconnect(db: AsyncSession, user_id: uuid.UUID, conn_id: uuid.UUID) -> None:

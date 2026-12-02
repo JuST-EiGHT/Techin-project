@@ -97,7 +97,7 @@ function ConnectionRow({ conn, onChanged, onRemoved }: { conn: Connection; onCha
       if (run && run.id === runId && (run.status === 'success' || run.status === 'failed')) {
         const fresh = Number(run.stats?.new ?? 0)
         setResult(run.status === 'success'
-          ? { ok: true, text: fresh ? `Готово: новых операций — ${fresh}. Они уже в «Планировании».` : 'Готово: новых операций нет.' }
+          ? { ok: true, text: fresh ? `Готово, новых операций: ${fresh}. Они уже в «Планировании».` : 'Готово: новых операций нет.' }
           : { ok: false, text: run.error ?? 'Не удалось обновить' })
         setBusy(null)
         onChanged()

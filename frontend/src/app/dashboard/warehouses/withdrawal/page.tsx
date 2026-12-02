@@ -656,7 +656,7 @@ function Filters({
                 {data.warehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.cluster ? `${w.cluster} · ` : ''}
-                    {w.name} — {pieces(w.qty)}
+                    {w.name}: {pieces(w.qty)}
                   </option>
                 ))}
               </select>
@@ -685,7 +685,7 @@ function Reason({ it }: { it: Item }) {
 
 /** Остаток, дни запаса и история продаж. */
 function Facts({ it }: { it: Item }) {
-  const sold = (n: number | null, days: number) => (n === null ? `за ${days} дн. — нет данных` : `за ${days} дн. — ${n} шт.`)
+  const sold = (n: number | null, days: number) => (n === null ? `за ${days} дн.: нет данных` : `за ${days} дн.: ${n} шт.`)
   return (
     <div className="mt-0.5 text-xs text-muted" data-testid="item-facts">
       всего {pieces(it.available)}
