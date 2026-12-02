@@ -41,6 +41,15 @@ class Thresholds(BaseModel):
     raise_target: Decimal | None
 
 
+class TermOut(BaseModel):
+    """Условие акции (9.2a): плашка и подробнее; source: ozon | product (бустинг товара) | text (из описания)."""
+
+    key: str
+    label: str
+    detail: str | None = None
+    source: str
+
+
 class PromoOut(BaseModel):
     """Акция товара для конструктора: кандидат или участник."""
 
@@ -57,6 +66,8 @@ class PromoOut(BaseModel):
     boosting: bool
     frozen: bool
     in_plan: bool
+    highlights: list[TermOut] = []  # 2–3 главных условия (9.2a)
+    terms: list[TermOut] = []  # все условия — для боковой панели
 
 
 class StepOut(BaseModel):
@@ -85,6 +96,7 @@ class StepOut(BaseModel):
     discount_pct: Decimal | None
     whole_stock_profit: Decimal | None
     warnings: list[str]
+    highlights: list[TermOut] = []  # 2–3 главных условия акции (9.2a)
 
 
 class TodoOut(BaseModel):

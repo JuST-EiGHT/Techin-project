@@ -25,7 +25,18 @@ export type Promotion = {
   loss: number
   no_margin: number
   urgent: boolean
+  // условия акции (9.2a): описание Ozon текстом, «Условия участия», все условия и 2–3 главных
+  description?: string | null
+  conditions?: string | null
+  banned_products_count?: number | null
+  is_voucher_action?: boolean
+  with_targeting?: boolean
+  terms?: PromoTerm[]
+  highlights?: PromoTerm[]
 }
+
+/** Условие акции (9.2a): плашка и подробнее; source: ozon — поле акции, product — бустинг товара, text — из описания. */
+export type PromoTerm = { key: string; label: string; detail: string | null; source: 'ozon' | 'product' | 'text' }
 
 export type MarginLevel = 'negative' | 'low' | 'ok'
 
@@ -52,6 +63,12 @@ export type PromoProductRow = {
   unit_profit: string | null // остаётся с 1 шт. при цене в акции
   whole_stock_profit: string | null // «весь остаток»: если по цене в акции уйдёт весь остаток
   other_promotions?: OtherPromotion[] // товар уже участвует в других идущих акциях; дешевле — первыми
+  // бустинг товара в акции (9.2a): сейчас, минимум, максимум, % — и цены, при которых он максимальный / минимальный
+  current_boost?: string | null
+  min_boost?: string | null
+  max_boost?: string | null
+  price_min_elastic?: string | null
+  price_max_elastic?: string | null
 }
 
 /** Другая акция, в которой товар уже участвует; cheaper — там цена ниже, чем здесь. */

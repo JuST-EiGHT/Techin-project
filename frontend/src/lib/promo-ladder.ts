@@ -1,4 +1,6 @@
 // Лесенка акций (шаг 9.2, docs/PROMO_LADDER.md): типы ответов API `/promo-ladder` и подписи.
+import type { PromoTerm } from '@/lib/promotions'
+
 export const LADDER_HREF = '/dashboard/products/promotions/ladder'
 
 export type LadderSettings = {
@@ -34,6 +36,8 @@ export type LadderPromo = {
   boosting: boolean
   frozen: boolean
   in_plan: boolean
+  highlights: PromoTerm[] // 2–3 главных условия (9.2a)
+  terms: PromoTerm[] // все условия — в боковой панели
 }
 
 export type StepStatus = 'ok' | 'below_target' | 'forbidden' | 'frozen' | 'ended'
@@ -63,6 +67,7 @@ export type Step = {
   discount_pct: string | null
   whole_stock_profit: string | null
   warnings: string[]
+  highlights: PromoTerm[] // 2–3 главных условия акции (9.2a)
 }
 
 export type TodoKind = 'join' | 'update' | 'leave' | 'cabinet' | 'wait' | 'raise'

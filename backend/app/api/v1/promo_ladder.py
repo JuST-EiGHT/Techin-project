@@ -33,11 +33,12 @@ from app.schemas.promo_ladder import (
     SaveIn,
     SegmentOut,
     StepOut,
+    TermOut,
     Thresholds,
     TodoOut,
     VersionOut,
 )
-from app.services import audit
+from app.services import audit, promo_terms
 from app.services import promo_ladder as svc
 from app.services.stores import get_current_store
 from app.services.user_settings import get_settings
@@ -78,6 +79,10 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
     live = [p.current_price for p in data.promos if p.participating and p.current_price is not None
             and not p.ended(now) and p.active_on(today)]
     econ = data.econ
+    terms = {}  # условия акции с бустингом этого товара (9.2a)
+    for k, (promo, row) in data.rows.items():
+        items, top = promo_terms.of(promo, now, row)
+        terms[k] = ([TermOut(**t.__dict__) for t in items], [TermOut(**t.__dict__) for t in top])
     return PlanOut(
         product=_ref(data.product), price=data.price, old_price=data.old_price, cost=data.cost, on_hand=data.on_hand,
         now_price=min(live) if live else data.price,
@@ -92,6 +97,7 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
             max_price=p.max_price, participating=p.participating, current_price=p.current_price,
             current_margin=econ.margin(p.current_price) if econ and p.current_price else None,
             whole_stock=p.whole_stock, boosting=p.boosting, frozen=p.frozen(now), in_plan=p.key in keys,
+            highlights=terms.get(p.key, ([], []))[1], terms=terms.get(p.key, ([], []))[0],
         ) for p in data.promos],
         steps=[StepOut(
             promotion_id=uuid.UUID(st.promo.key), title=st.promo.title, start=st.promo.start, end=st.promo.end,
@@ -101,6 +107,7 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
             auto_price=st.auto_price, owner_price=st.owner_price, price=st.price, binding=st.binding,
             status=st.status, margin=st.margin, profit=st.profit, discount_pct=st.discount_pct,
             whole_stock_profit=st.whole_stock_profit, warnings=st.warnings,
+            highlights=terms.get(st.promo.key, ([], []))[1],
         ) for st in plan.steps],
         todo=[_todo(t, now) for t in plan.todo],
         timeline=[SegmentOut(start=g.start, end=g.end, price=g.price, promotions=[uuid.UUID(k) for k in g.keys],

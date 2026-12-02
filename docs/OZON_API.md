@@ -210,6 +210,15 @@ Seller API нельзя: есть только отчёты по вывозу и
 | автодобавление | `/v2/actions/auto-add/products/list` (`action_id`, `auto_add_date`, `offset`, `limit` 1–100) | `product_id`, `quantity_to_auto_add` |
 | мин. цена | `min_seller_price` | 0 = не задана |
 
+Условия акции (шаг 9.2a, сверено с выгрузкой 2026-10):
+- в `/v1/actions` — `description` (описание акции, бывает с HTML), `banned_products_count` (сколько ваших товаров
+  заблокировано — только число, какие и почему — в кабинете), `is_voucher_action`, `with_targeting`, `order_amount`;
+- у товара в `/v2/actions/candidates` и `/products` — `current_boost`, `min_boost`, `max_boost`, `price_min_elastic`,
+  `price_max_elastic`. Описаний этих полей в выгрузке нет, только примеры; 0 — «нет».
+
+Бустинг в %, бейдж, подборку и счётчик остатков отдельными полями Ozon не отдаёт — только текстом в `description`
+(разбор — `engine/promo_terms`). Насколько полно текст приходит через API, проверить на ключе владельца (8.4a).
+
 Перечня значений `add_mode` и `action_type` в выгрузке нет (в примерах `SELLER`, `MANUAL`,
 `NOT_SET`; `DISCOUNT`) — правила в `services/sync/promotions.py`, сырое `add_mode` хранится.
 `/v1/actions` в документации не помечен устаревшим.

@@ -62,10 +62,11 @@ class LadderOzon:
         self.max_price = {A: {2001: "800", 2002: "800"}, B: {2001: "500"}, F: {2001: "400"}, G: {2001: "880"}}
         self.members: dict[int, dict[int, str]] = {G: {2001: "450"}}  # участники: акция → товар → цена в акции
         self.reject: set[tuple[int, int]] = set()  # (акция, товар), которые Ozon не примет
+        self.extra: dict[tuple[int, int], dict] = {}  # (акция, товар) → свои поля строки (бустинг и т. п.)
         self.writes: list[tuple[str, dict]] = []
         self.imports: list[dict] = []
         mock.get("/v1/actions").mock(side_effect=lambda r: httpx.Response(200, json={"result": [
-            {**a, "action_type": "DISCOUNT", "is_participating": bool(self.members.get(i)), "description": ""}
+            {"action_type": "DISCOUNT", "description": "", **a, "is_participating": bool(self.members.get(i))}
             for i, a in self.actions.items()]}))
         mock.post("/v2/actions/products").mock(side_effect=lambda r: self._list(r, True))
         mock.post("/v2/actions/candidates").mock(side_effect=lambda r: self._list(r, False))
@@ -87,6 +88,7 @@ class LadderOzon:
                     "action_price": {"amount": members.get(pid, "0"), "currency": "RUB"}}
             if not active:
                 item.update(min_stock=1, recommended_stock=2)
+            item.update(self.extra.get((action, pid), {}))
             out.append(item)
         return httpx.Response(200, json={"products": out, "last_id": "", "total": len(out)})
 

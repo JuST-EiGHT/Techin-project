@@ -166,6 +166,11 @@ def _promotion_attrs(a: dict) -> dict[str, Any]:
         "participating_products_count": to_count(a.get("participating_products_count")),
         "potential_products_count": to_count(a.get("potential_products_count")),
         "whole_stock": is_whole_stock(title, action_type),
+        # условия акции (9.2a)
+        "banned_products_count": to_count(a.get("banned_products_count")),
+        "is_voucher_action": bool(a.get("is_voucher_action")),
+        "with_targeting": bool(a.get("with_targeting")),
+        "order_amount": to_decimal(a.get("order_amount"), _CENT) or None,
     }
 
 
@@ -243,6 +248,10 @@ async def sync_promotions(db: AsyncSession, user_id: uuid.UUID, client: OzonClie
                 "add_mode": mode,
                 "margin_in_promo": margin_at(params, action_price) if params is not None else None,
                 "synced_at": now,
+                # бустинг товара (9.2a): 0 у Ozon — «нет», как и у цен
+                **{f: to_decimal(item.get(f), _CENT) or None for f in ("current_boost", "min_boost", "max_boost")},
+                "price_min_elastic": money(item.get("price_min_elastic")) or None,
+                "price_max_elastic": money(item.get("price_max_elastic")) or None,
             }
 
         # 1. участники: новый — вход (строка и снимок), уже участвует — изменение цены или количества — снимок

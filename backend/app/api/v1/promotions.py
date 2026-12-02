@@ -35,9 +35,11 @@ from app.schemas.promotion import (
     PromotionProductResponse,
     PromotionProductsResponse,
     PromotionResponse,
+    TermOut,
 )
 from app.schemas.sync import utc
-from app.services import audit, pricing, promotion_results
+from app.engine import promo_terms as pt
+from app.services import audit, pricing, promo_terms, promotion_results
 from app.services.promotion_export import promotion_xlsx
 from app.services import promotion_actions as actions
 from app.services.promotion_history import MAX_DAYS
@@ -143,7 +145,19 @@ def _promotion(p: Promotion, rows: list[PromotionProduct], margin_of: Margins) -
         products_active=len(active), candidates=len(rows) - len(active),
         auto_added=sum(r.added_automatically for r in active),
         min_margin=min(margins) if margins else None, synced_at=utc(p.synced_at),
+        **_terms(p),
     )
+
+
+def _terms(p: Promotion) -> dict:
+    """Условия акции (9.2a): описание текстом, «Условия участия», все условия и 2–3 главных."""
+    items, top = promo_terms.of(p, _now())
+    return {
+        "description": pt.clean(p.description) or None, "conditions": pt.conditions(p.description),
+        "banned_products_count": p.banned_products_count, "is_voucher_action": bool(p.is_voucher_action),
+        "with_targeting": bool(p.with_targeting),
+        "terms": [TermOut(**t.__dict__) for t in items], "highlights": [TermOut(**t.__dict__) for t in top],
+    }
 
 
 def _product_row(r: PromotionProduct, product: Product, on_hand: int, margin: Decimal | None, low: Decimal,
@@ -159,6 +173,8 @@ def _product_row(r: PromotionProduct, product: Product, on_hand: int, margin: De
         stock=r.stock, stock_on_hand=on_hand, is_active=r.is_active, added_automatically=r.added_automatically,
         add_mode=r.add_mode, margin_in_promo=margin, margin_level=margin_level(margin, low),
         first_seen_at=utc(r.first_seen_at), **(prices or {}),
+        current_boost=r.current_boost, min_boost=r.min_boost, max_boost=r.max_boost,
+        price_min_elastic=r.price_min_elastic, price_max_elastic=r.price_max_elastic,
     )
 
 

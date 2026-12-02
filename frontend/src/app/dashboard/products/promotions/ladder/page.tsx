@@ -11,6 +11,7 @@ import { BackLink } from '@/components/back-link'
 import { CopyText } from '@/components/copy'
 import { SearchBox } from '@/components/filters'
 import { LadderSettingsForm, SendModal } from '@/components/promo-ladder'
+import { PromoTermsPanel, TermChips, TermsButton } from '@/components/promo-terms'
 import { pctText, rub } from '@/components/reports'
 import { DATA_UPDATED, SyncRefresh } from '@/components/sync'
 import { SortTh, useSort } from '@/components/table'
@@ -33,6 +34,7 @@ import {
   type Step,
   type Todo,
 } from '@/lib/promo-ladder'
+import type { PromoTerm } from '@/lib/promotions'
 import { useReturnState } from '@/lib/return-to'
 
 type Choice = { promotion_id: string; order: number | null; price: string | null }
@@ -524,6 +526,9 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
 
 function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Choice[]; busy: boolean; onChange: (c: Choice[]) => void }) {
   const steps = new Map(plan.steps.map((s) => [s.promotion_id, s]))
+  // условия акции (9.2a): плашки — у строки, всё остальное — в панели справа, с бустингом этого товара
+  const [termsOf, setTermsOf] = useState<string | null>(null)
+  const terms = Object.fromEntries(plan.promos.map((p) => [p.promotion_id, p]))
   const others = plan.promos.filter((p) => !steps.has(p.promotion_id))
   const toggle = (id: string) =>
     onChange(choices.some((c) => c.promotion_id === id) ? choices.filter((c) => c.promotion_id !== id) : [...choices, { promotion_id: id, order: null, price: null }])
@@ -567,7 +572,16 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
           </thead>
           <tbody className="divide-y divide-line">
             {plan.steps.map((s) => (
-              <StepLine key={s.promotion_id} s={s} plan={plan} busy={busy} onToggle={toggle} onPrice={setPrice} onMove={move} />
+              <StepLine
+                key={s.promotion_id}
+                s={s}
+                plan={plan}
+                busy={busy}
+                onToggle={toggle}
+                onPrice={setPrice}
+                onMove={move}
+                onTerms={() => setTermsOf(s.promotion_id)}
+              />
             ))}
             {others.map((p) => (
               <tr key={p.promotion_id} className="align-top text-muted" data-testid="ladder-promo-out">
@@ -576,6 +590,7 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
                 </td>
                 <td className="px-3 py-2">
                   <PromoTitle title={p.title} id={p.promotion_id} start={p.start} end={p.end} freeze={p.freeze} />
+                  <PromoTerms highlights={p.highlights} onOpen={() => setTermsOf(p.promotion_id)} />
                 </td>
                 <td className="px-3 py-2">{p.participating ? <Badge tone="muted">участвует, не по плану</Badge> : 'не в плане'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{rub(p.max_price)}</td>
@@ -590,7 +605,25 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
           </tbody>
         </table>
       </div>
+      {termsOf && (
+        <PromoTermsPanel
+          promotionId={termsOf}
+          productTerms={terms[termsOf]?.terms}
+          productName={plan.product.name || plan.product.offer_id}
+          onClose={() => setTermsOf(null)}
+        />
+      )}
     </Panel>
+  )
+}
+
+/** 2–3 главных условия акции и «Условия →» (9.2a). */
+function PromoTerms({ highlights, onOpen }: { highlights: PromoTerm[]; onOpen: () => void }) {
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1">
+      <TermChips terms={highlights} />
+      <TermsButton onClick={onOpen} />
+    </div>
   )
 }
 
@@ -608,13 +641,14 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
   )
 }
 
-function StepLine({ s, plan, busy, onToggle, onPrice, onMove }: {
+function StepLine({ s, plan, busy, onToggle, onPrice, onMove, onTerms }: {
   s: Step
   plan: Plan
   busy: boolean
   onToggle: (id: string) => void
   onPrice: (id: string, price: string | null) => void
   onMove: (s: Step, dir: -1 | 1) => void
+  onTerms: () => void
 }) {
   const [own, setOwn] = useState(s.owner_price ?? '')
   useEffect(() => setOwn(s.owner_price ?? ''), [s.owner_price])
@@ -632,6 +666,7 @@ function StepLine({ s, plan, busy, onToggle, onPrice, onMove }: {
       <td className="px-3 py-2">
         <PromoTitle title={s.title} id={s.promotion_id} start={s.start} end={s.end} freeze={s.freeze} />
         {s.participating && <div className="text-xs text-muted">участвует по {rub(s.current_price)}</div>}
+        <PromoTerms highlights={s.highlights} onOpen={onTerms} />
       </td>
       <td className="px-3 py-2">
         <div className="whitespace-nowrap">
