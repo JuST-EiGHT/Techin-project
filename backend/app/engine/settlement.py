@@ -198,7 +198,7 @@ def issues(rows: list[Row], overdue: dict[date, Decimal | None], diff_pct: Decim
         out.append(Issue(
             "ozon_report", YELLOW, _period_end(m["period"]),
             f"Выплаты за {m['period']} расходятся с отчётом Ozon",
-            f"По дням баланса выплачено {m['ours']} ₽, в финансовом отчёте Ozon за полмесяца — {m['ozon']} ₽. Сверьте с "
+            f"По дням баланса выплачено {m['ours']} ₽, в финансовом отчёте Ozon за полмесяца: {m['ozon']} ₽. Сверьте с "
             "кабинетом Ozon («Финансы → Баланс»); обновите баланс в окне «Синхронизация».",
         ))
     out.sort(key=lambda i: (i.severity != RED, -i.day.toordinal()))

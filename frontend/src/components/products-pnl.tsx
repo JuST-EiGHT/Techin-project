@@ -347,7 +347,7 @@ export function ProductsView({
               {t.missing_cost > 0 && (
                 <>
                   {' · '}
-                  <span className="text-warn">без себестоимости — {t.missing_cost}</span>
+                  <span className="text-warn">без себестоимости: {t.missing_cost}</span>
                 </>
               )}
             </span>
@@ -648,7 +648,7 @@ function MoneyWent({ data, costTitle, pnlHref }: { data: ProductsPage; costTitle
           {plus > 0 && (
             <span title="Начислено в плюс — выручка, баллы за скидки и другие компенсации Ozon" data-testid="money-went-share">
               {' '}
-              — {share(total)} от начисленного в плюс ({rub(plus.toFixed(2))})
+              ({share(total)} от начисленного в плюс: {rub(plus.toFixed(2))})
             </span>
           )}
           {data.found && (

@@ -610,7 +610,7 @@ export default function CostsPage() {
               <CheckOption
                 checked={missingOnly}
                 onChange={setMissingOnly}
-                label={`Без себестоимости${page ? ` — ${page.missing_count}` : ''}`}
+                label={`Без себестоимости${page ? `: ${page.missing_count}` : ''}`}
                 hint="Артикулы из отчётов и каталога, у которых себестоимость не задана"
                 testid="costs-missing-only"
               />

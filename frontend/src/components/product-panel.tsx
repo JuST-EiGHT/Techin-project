@@ -18,7 +18,7 @@ import { INDEX_NOTE, PRICE_INDEX, STOCK_STATUS, type ProductDetail } from '@/lib
 import { SortTh, useSort } from '@/components/table'
 
 const qty = (n: number | null) => (n === null ? '—' : `${n.toLocaleString('ru-RU')} шт.`)
-const num = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }))
+const num = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−'))
 
 /** Панель справа (на телефоне — на весь экран). Esc и клик мимо — закрыть. */
 export function ProductPanel({ productId, onClose, onChanged }: { productId: string; onClose: () => void; onChanged: () => void }) {

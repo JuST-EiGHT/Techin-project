@@ -50,7 +50,7 @@ function overridesBody(ov: Overrides): { body: Record<string, string>; error: st
   return { body, error: null }
 }
 
-const num = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }))
+const num = (v: string | null) => (v === null ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−'))
 
 function Field({
   label,

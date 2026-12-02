@@ -24,7 +24,7 @@ export function ResultLine({ r }: { r: ParticipationResult | null }) {
   if (!r.known)
     return (
       <span className="text-xs text-muted" data-testid="result-line">
-        за {days(r.during.days_with_data)} — {r.during.qty} шт., {rub(r.during.revenue)}; до акции данных нет — сравнить не с чем
+        за {days(r.during.days_with_data)}: {r.during.qty} шт., {rub(r.during.revenue)}; до акции данных нет — сравнить не с чем
       </span>
     )
   return (

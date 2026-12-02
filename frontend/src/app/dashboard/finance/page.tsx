@@ -188,7 +188,7 @@ function Figures({ data, pnl }: { data: FinanceOverview; pnl: string }) {
         <Hint>{was(f.margin, pctText) ?? ''}</Hint>
         {data.margin_before_tax != null && (
           <Hint>
-            <span data-testid="finance-margin-before-tax">до налога — {pctText(data.margin_before_tax)}</span>
+            <span data-testid="finance-margin-before-tax">до налога: {pctText(data.margin_before_tax)}</span>
           </Hint>
         )}
       </Card>

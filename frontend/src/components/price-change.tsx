@@ -217,7 +217,7 @@ export function PriceChangeModal({ product, current, onClose, onDone }: Props) {
             </ul>
             {nearest && (
               <button type="button" onClick={() => fill(nearest)} className="text-xs text-accent hover:underline" data-testid="price-nearest">
-                Поставить ближайшую допустимую — {rub(nearest)}
+                Поставить ближайшую допустимую: {rub(nearest)}
               </button>
             )}
             {p.errors.length > 0 && (

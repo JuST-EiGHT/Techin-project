@@ -67,9 +67,9 @@ export function SourceBadge({ source }: { source: DataSource }) {
 export function SourceNote({ source, coverage }: { source: DataSource; coverage?: Coverage }) {
   const parts: string[] = []
   if (coverage) {
-    if (coverage.xlsx_days) parts.push(`из отчётов — ${daysWord(coverage.xlsx_days)}`)
-    if (coverage.api_days) parts.push(`из API — ${daysWord(coverage.api_days)}`)
-    if (coverage.missing_days && source !== 'none') parts.push(`нет данных — ${daysWord(coverage.missing_days)}`)
+    if (coverage.xlsx_days) parts.push(`{k}: ${daysWord(coverage.xlsx_days)}`)
+    if (coverage.api_days) parts.push(`{k}: ${daysWord(coverage.api_days)}`)
+    if (coverage.missing_days && source !== 'none') parts.push(`{k}: ${daysWord(coverage.missing_days)}`)
   }
   return (
     <div className="flex flex-wrap items-start gap-2 text-xs text-muted" data-testid="source-note">
@@ -346,7 +346,7 @@ export function ManualTotal({
         </p>
       ) : manual === null ? (
         <p className="mt-1.5 text-xs text-faint" data-testid="manual-hint">
-          {autoHint ?? `Как у Ozon — ${autoLabel}`}
+          {autoHint ?? `Как у Ozon: ${autoLabel}`}
         </p>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-lg bg-warn/10 px-3 py-2 text-sm" data-testid="manual-diff">
@@ -655,7 +655,7 @@ export function DayChart({ days, dayHref, moreHref }: { days: DayPnL[]; dayHref?
         <span className="flex items-center gap-1.5 text-xs text-muted">
           <span className="inline-block h-2.5 w-2.5 rounded-sm bg-ok" /> прибыль от продаж на Ozon
         </span>
-        {missing > 0 && <span className="text-xs text-faint">без данных — {daysWord(missing)} (пропуски, а не ноль)</span>}
+        {missing > 0 && <span className="text-xs text-faint">без данных: {daysWord(missing)} (пропуски, а не ноль)</span>}
       </div>
       <div className={`h-64 ${drill.boxProps.className}`} onPointerDown={drill.boxProps.onPointerDown}>
         <ResponsiveContainer width="100%" height="100%">

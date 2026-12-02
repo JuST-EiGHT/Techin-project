@@ -25,7 +25,7 @@ type Sort = 'offer_id' | 'price' | 'min_price' | 'target_price' | 'margin' | 'pr
 
 const PAGE = 50
 const ALL: PriceFilter[] = PRICE_FILTERS.map((f) => f.value)
-const num = (v: string) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 })
+const num = (v: string) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−')
 
 export default function PricesRoute() {
   return (
@@ -257,7 +257,7 @@ function Prices() {
                         key={f.value}
                         checked={filters.includes(f.value)}
                         onChange={() => toggle(f.value)}
-                        label={`${f.label} — ${data.counts[f.value]}`}
+                        label={`${f.label}: ${data.counts[f.value]}`}
                         hint={f.hint}
                         testid={`filter-${f.value}`}
                       />

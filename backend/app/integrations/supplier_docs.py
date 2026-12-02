@@ -188,7 +188,7 @@ def check(doc: Doc) -> Doc:
         doc.errors.append("В документе нет строк с товарами")
     if doc.total_qty is not None and not any(ln.error for ln in doc.lines) and doc.total_qty != doc.lines_qty:
         doc.warnings.append(
-            f"В документе «Общее количество» {doc.total_qty}, а по строкам — {doc.lines_qty}: проверьте, все ли строки "
+            f"В документе «Общее количество» {doc.total_qty}, а по строкам: {doc.lines_qty}: проверьте, все ли строки "
             "прочитались."
         )
     return doc

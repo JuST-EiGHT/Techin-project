@@ -30,7 +30,7 @@ export function describe(r: Pick<Rule, 'direction' | 'counterparty_inn' | 'count
   if (r.counterparty_inn) parts.push(`ИНН ${r.counterparty_inn}`)
   if (r.counterparty) parts.push(`контрагент «${r.counterparty}»`)
   if (r.purpose) parts.push(`в назначении «${r.purpose}»`)
-  if (r.amount_min && r.amount_max) parts.push(`${rub(r.amount_min)} — ${rub(r.amount_max)}`)
+  if (r.amount_min && r.amount_max) parts.push(`от ${rub(r.amount_min)} до ${rub(r.amount_max)}`)
   else if (r.amount_min) parts.push(`от ${rub(r.amount_min)}`)
   else if (r.amount_max) parts.push(`до ${rub(r.amount_max)}`)
   if (r.account) parts.push(`счёт «${r.account.name}»`)
@@ -256,7 +256,7 @@ function ApplyAll({ onDone }: { onDone: (text: string) => void }) {
     try {
       const { data } = await api.post<{ changed: number }>('/planning/rules/apply')
       setCheck(null)
-      onDone(`Правила применены: статья поменялась у операций — ${data.changed}. Подробности — в «Журнале применения».`)
+      onDone(`Правила применены, статья поменялась у операций: ${data.changed}. Подробности — в «Журнале применения».`)
     } catch (err) {
       setError(errorMessage(err))
     } finally {

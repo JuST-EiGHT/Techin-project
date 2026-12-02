@@ -240,7 +240,7 @@ async def test_price_uses_returns_ads_and_storage_facts(client, tokens, sessions
     assert r["min_price"] == "521.91" and r["current"]["returns"] == "11.19" and r["current"]["ad"] == "42.00"
     # «?» у строк — как посчитано, с цифрами (правка 16.11.2026)
     e = r["explain"]
-    assert "240,00 ₽ за 5 отправок — 48,00 ₽ за одну" in e["logistics"] and "≈ 56,95 ₽" in e["logistics"]
+    assert "240,00 ₽ за 5 отправок: 48,00 ₽ за одну" in e["logistics"] and "≈ 56,95 ₽" in e["logistics"]
     assert "в расчёте 84,3 % с учётом магазина (85,7 %)" in e["logistics"]
     assert "60,00 ₽ за 1 невыкуп или возврат — 60,00 ₽ за один" in e["returns"] and "≈ 11,19 ₽" in e["returns"]
     assert "товара («Звёздные товары» и др.) — 2 % его продаж" in e["ad"] and "— 5 % продаж магазина" in e["ad"]
