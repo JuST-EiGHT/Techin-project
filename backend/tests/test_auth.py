@@ -107,14 +107,33 @@ async def test_refresh_issues_new_access(client, tokens):
     assert (await client.get(f"{API}/me", headers=auth(new["access_token"]))).status_code == 200
 
 
-async def test_refresh_rotation_old_token_rejected(client, tokens):
-    """Старый refresh после ротации не работает — когда окно для параллельных вкладок прошло."""
+async def test_lost_refresh_response_keeps_session(client, tokens):
+    """TEH-219: ответ с новой парой не дошёл до браузера (закрыли сайт, пропала сеть) — у браузера прежний refresh.
+    Пока сеанс действует, он принимается и после окна в 60 с, сеанс тот же — человек не выходит из аккаунта.
+    (До 02.12.2026 такой повтор считался кражей: 401 и выход.)"""
+    from app.services.security import decode_token
     from app.services.token_blacklist import blacklist
 
-    await client.post(f"{API}/refresh", json={"refresh_token": tokens["refresh_token"]})
+    lost = await client.post(f"{API}/refresh", json={"refresh_token": tokens["refresh_token"]})
+    assert lost.status_code == 200
     blacklist._rotated.clear()  # прошло больше ROTATION_GRACE_SECONDS
     r = await client.post(f"{API}/refresh", json={"refresh_token": tokens["refresh_token"]})
-    assert r.status_code == 401
+    assert r.status_code == 200
+    assert decode_token(r.json()["access_token"])["sid"] == decode_token(tokens["access_token"])["sid"]
+    assert (await client.get(f"{API}/me", headers=auth(r.json()["access_token"]))).status_code == 200
+
+
+async def test_legacy_refresh_without_session_is_one_time(client, tokens):
+    """Токен без сеанса (выдан до шага 10.26) — по-старому одноразовый: после окна ротации повтор не проходит."""
+    import uuid
+
+    from app.services.security import create_refresh_token, decode_token
+    from app.services.token_blacklist import blacklist
+
+    legacy = create_refresh_token(uuid.UUID(decode_token(tokens["access_token"])["sub"]))
+    assert (await client.post(f"{API}/refresh", json={"refresh_token": legacy})).status_code == 200
+    blacklist._rotated.clear()
+    assert (await client.post(f"{API}/refresh", json={"refresh_token": legacy})).status_code == 401
 
 
 async def test_parallel_tabs_refresh_do_not_log_out(client, tokens):

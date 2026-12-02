@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useState } from 'react'
 
-import { AuthCard, Field, FormError, SubmitButton } from '@/components/AuthForm'
+import { AuthCard, EmailField, Field, FormError, PasswordField, SubmitButton } from '@/components/AuthForm'
 import { useAuth } from '@/contexts/AuthContext'
 import { errorMessage } from '@/lib/api'
 import { useRegistrationMode } from '@/lib/registration'
@@ -68,10 +68,10 @@ function RegisterForm({ invite }: { invite: boolean }) {
           </p>
         </>
       )}
-      <Field label="Email" id="email" type="email" autoComplete="email" required value={form.email} onChange={set('email')} />
+      <EmailField label="Email" id="email" name="username" autoComplete="username" required value={form.email} onChange={set('email')} />
       <Field label="Имя" id="full_name" type="text" autoComplete="name" value={form.full_name} onChange={set('full_name')} />
-      <Field label="Пароль (минимум 8 символов)" id="password" type="password" autoComplete="new-password" required value={form.password} onChange={set('password')} />
-      <Field label="Повтор пароля" id="password2" type="password" autoComplete="new-password" required value={form.password2} onChange={set('password2')} />
+      <PasswordField label="Пароль (минимум 8 символов)" id="password" name="new-password" autoComplete="new-password" required value={form.password} onChange={set('password')} />
+      <PasswordField label="Повтор пароля" id="password2" autoComplete="new-password" required value={form.password2} onChange={set('password2')} />
       <SubmitButton busy={busy}>Зарегистрироваться</SubmitButton>
     </form>
   )

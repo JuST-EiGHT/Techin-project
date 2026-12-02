@@ -108,17 +108,22 @@ async def login(data: UserLogin, request: Request, db: AsyncSession = Depends(ge
 
 @router.post("/refresh", response_model=Token)
 async def refresh(data: RefreshRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Новая пара токенов. Токен с сеансом (`sid`, шаг 10.26) действует, пока действует сам сеанс: не завершён (выход,
+    «Завершить», смена пароля) и не истёк. Прежний refresh того же сеанса тоже принимается: ответ с новой парой мог не
+    дойти до браузера (закрыли сайт, пропала сеть, две вкладки) — раньше такой повтор считался кражей и выкидывал из
+    аккаунта (TEH-219). Отнять доступ — завершить сеанс. Токены без сеанса (до 10.26) — по-старому: одноразовые."""
     try:
         payload = decode_token(data.refresh_token, expected_type=REFRESH)
     except InvalidTokenError as e:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, str(e)) from e
-    # только что обменян другой вкладкой — не кража: окно ротации (token_blacklist.ROTATION_GRACE_SECONDS)
-    reused = await blacklist.is_revoked(payload["jti"])
+    legacy = not payload.get("sid")
+    # без сеанса: только что обменян другой вкладкой — не кража (окно token_blacklist.ROTATION_GRACE_SECONDS)
+    reused = legacy and await blacklist.is_revoked(payload["jti"])
     if reused and not await blacklist.rotated_recently(payload["jti"]):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Refresh-токен уже использован или отозван")
 
     user = await crud_user.get_user_by_id(db, uuid.UUID(payload["sub"]))
-    if user is None:
+    if user is None or user.owner_id is not None:  # магазин (8.4b) — не аккаунт
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Пользователь не найден")
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Аккаунт деактивирован")
@@ -126,14 +131,13 @@ async def refresh(data: RefreshRequest, request: Request, db: AsyncSession = Dep
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, SESSION_ENDED)
     ip, agent = client_info(request)
     session = await account.get(db, payload.get("sid"))
-    if payload.get("sid") and (session is None or session.ended_at is not None or session.user_id != user.id):
+    if not legacy and (session is None or not account.is_active(session) or session.user_id != user.id):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, SESSION_CLOSED)
 
-    # Ротация: старый refresh больше не работает (кроме короткого окна для параллельных вкладок)
-    if not reused:
-        await blacklist.revoke(payload["jti"], payload["exp"])
-        await blacklist.mark_rotated(payload["jti"])
-    if session is None:  # токен до шага 10.26 — без сеанса: заводим
+    if session is None:  # токен до шага 10.26 — без сеанса: одноразовый, заводим сеанс
+        if not reused:
+            await blacklist.revoke(payload["jti"], payload["exp"])
+            await blacklist.mark_rotated(payload["jti"])
         session = await account.start(db, user.id, ip, agent)
     else:
         await account.touch(db, session, ip, agent)
@@ -202,6 +206,8 @@ async def change_password(
     await db.commit()
     await account.end_all(db, user.id, PASSWORD)
     await blacklist.revoke(payload["jti"], payload["exp"])
+    # неудачные попытки старым паролем (телефон подставил сохранённый) не должны мешать войти новым
+    await login_limit.reset_login(user.email)
 
 
 # ── сеансы (шаг 10.26) ──

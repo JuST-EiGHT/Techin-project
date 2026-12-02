@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useState } from 'react'
 
-import { AuthCard, Field, FormError, SubmitButton } from '@/components/AuthForm'
+import { AuthCard, EmailField, FormError, PasswordField, SubmitButton } from '@/components/AuthForm'
 import { useAuth } from '@/contexts/AuthContext'
 import { errorMessage } from '@/lib/api'
 import { useRegistrationMode, type RegistrationMode } from '@/lib/registration'
@@ -42,8 +42,8 @@ function LoginForm() {
         </p>
       )}
       <FormError message={error} />
-      <Field label="Email" id="email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-      <Field label="Пароль" id="password" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+      <EmailField label="Email" id="email" name="username" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
+      <PasswordField label="Пароль" id="password" name="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
       <SubmitButton busy={busy}>Войти</SubmitButton>
     </form>
   )

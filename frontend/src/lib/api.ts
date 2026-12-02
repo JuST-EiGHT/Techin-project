@@ -16,14 +16,23 @@ export const api = axios.create({ baseURL: '/api/session/proxy' })
 /** Запросы управления сессией (cookies ставит/чистит сервер Next). */
 export const session = axios.create({ baseURL: '/api/session' })
 
-// Несколько одновременных 401 → один общий refresh (refresh-токен одноразовый).
-let refreshing: Promise<boolean> | null = null
+/** Сеанс закончился (выход, «Завершить сеанс», смена пароля, срок) — сервер ответил 401 или 403. Всё остальное (нет
+ * сети, 502 во время выкладки, 429) — сервер не ответил: сеанс, скорее всего, жив, на вход не уводим (TEH-219). */
+export function isSessionEnded(err: unknown): boolean {
+  const status = axios.isAxiosError(err) ? err.response?.status : undefined
+  return status === 401 || status === 403
+}
 
-export function refreshSession(): Promise<boolean> {
+export type RefreshResult = { status: 'ok' } | { status: 'ended' | 'unavailable'; error: unknown }
+
+// Несколько одновременных 401 → один общий refresh на страницу.
+let refreshing: Promise<RefreshResult> | null = null
+
+export function refreshSession(): Promise<RefreshResult> {
   refreshing ??= session
     .post('/refresh')
-    .then(() => true)
-    .catch(() => false)
+    .then((): RefreshResult => ({ status: 'ok' }))
+    .catch((error): RefreshResult => ({ status: isSessionEnded(error) ? 'ended' : 'unavailable', error }))
     .finally(() => {
       refreshing = null
     })
@@ -41,7 +50,10 @@ api.interceptors.response.use(undefined, async (error: AxiosError) => {
   if (error.response?.status !== 401 || !config) throw error
   if (!config._retried) {
     config._retried = true
-    if (await refreshSession()) return api(config)
+    const refreshed = await refreshSession()
+    if (refreshed.status === 'ok') return api(config)
+    // сервер не ответил на обновление — это не выход: ошибка связи, страница или следующий запрос попробуют снова
+    if (refreshed.status === 'unavailable') throw refreshed.error
   }
   if (!config.skipAuthRedirect) goToLogin()
   throw error

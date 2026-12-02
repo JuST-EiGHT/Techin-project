@@ -8,11 +8,12 @@ import { AppHeader } from '@/components/AppHeader'
 import { ReturnTracker, ScrollTopButton, StickyScrollbar } from '@/components/page-tools'
 import { StoreBar } from '@/components/StoreSwitcher'
 import { DATA_UPDATED } from '@/components/sync'
+import { Button } from '@/components/ui'
 import { useAuth } from '@/contexts/AuthContext'
 import { StoreProvider } from '@/contexts/StoreContext'
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { user, loading, logout } = useAuth()
+  const { user, loading, unavailable, retry, logout } = useAuth()
   const router = useRouter()
   const pathname = usePathname()
   const [leaving, setLeaving] = useState(false)
@@ -24,15 +25,31 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     return () => window.removeEventListener(DATA_UPDATED, on)
   }, [])
 
-  // Cookie есть, но сессию восстановить не удалось (токен отозван/истёк) — на вход
+  // Сеанс закончился (токен отозван / истёк) — на вход. Сервер не ответил — не выход: ждём и пробуем снова (TEH-219)
   useEffect(() => {
-    if (!loading && !user && !leaving) router.replace(`/login?next=${encodeURIComponent(pathname)}`)
-  }, [loading, user, leaving, router, pathname])
+    if (!loading && !user && !unavailable && !leaving) router.replace(`/login?next=${encodeURIComponent(pathname)}`)
+  }, [loading, user, unavailable, leaving, router, pathname])
 
   async function onLogout() {
     setLeaving(true)
     await logout()
     router.replace('/login')
+  }
+
+  if (!user && unavailable) {
+    return (
+      <main className="flex min-h-screen items-center justify-center px-4" data-testid="server-unavailable">
+        <div className="max-w-sm rounded-xl border border-line bg-card p-6 text-center">
+          <h1 className="mb-2 text-lg font-semibold">Нет связи с сервером</h1>
+          <p className="mb-5 text-sm text-muted">
+            Сервис обновляется или пропал интернет. Вход сохранён — пробуем связаться снова, страница откроется сама.
+          </p>
+          <Button variant="primary" onClick={retry} data-testid="server-retry">
+            Попробовать сейчас
+          </Button>
+        </div>
+      </main>
+    )
   }
 
   if (loading || !user) {

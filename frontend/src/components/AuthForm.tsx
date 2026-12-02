@@ -1,5 +1,9 @@
+'use client'
+
 // Общие элементы страниц входа и регистрации
+import { Eye, EyeOff } from 'lucide-react'
 import Link from 'next/link'
+import { useState } from 'react'
 
 export function AuthCard({ title, children, footer }: { title: string; children: React.ReactNode; footer: React.ReactNode }) {
   return (
@@ -29,6 +33,45 @@ export function Field({ label, id, ...props }: FieldProps) {
         className="w-full rounded-lg bg-bg border border-line px-3 py-2 outline-none focus:border-accent disabled:opacity-60"
         {...props}
       />
+    </label>
+  )
+}
+
+/** Поле e-mail для входа и регистрации: телефон не ставит заглавную букву и не исправляет адрес. */
+export function EmailField(props: FieldProps) {
+  return <Field type="email" inputMode="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} {...props} />
+}
+
+/** Поле пароля с кнопкой «Показать пароль» — видно, что подставил браузер или телефон (жалоба владельца 02.12.2026:
+ * телефон подставлял старый сохранённый пароль, а сервис отвечал «неверный пароль»). */
+export function PasswordField({ label, id, type: _type, ...props }: FieldProps) {
+  const [shown, setShown] = useState(false)
+  return (
+    <label htmlFor={id} className="block mb-4">
+      <span className="block text-sm text-muted mb-1">{label}</span>
+      <span className="relative block">
+        <input
+          id={id}
+          type={shown ? 'text' : 'password'}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="w-full rounded-lg bg-bg border border-line py-2 pl-3 pr-11 outline-none focus:border-accent disabled:opacity-60"
+          {...props}
+        />
+        <button
+          type="button"
+          onClick={() => setShown((v) => !v)}
+          aria-label={shown ? 'Скрыть пароль' : 'Показать пароль'}
+          title={shown ? 'Скрыть пароль' : 'Показать пароль'}
+          aria-pressed={shown}
+          aria-controls={id}
+          className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-muted hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          data-testid={`${id}-toggle`}
+        >
+          {shown ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
+        </button>
+      </span>
     </label>
   )
 }

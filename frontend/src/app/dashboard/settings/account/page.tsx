@@ -6,7 +6,7 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
 
-import { Field, FormError } from '@/components/AuthForm'
+import { Field, FormError, PasswordField } from '@/components/AuthForm'
 import { type User, useAuth } from '@/contexts/AuthContext'
 import { api, errorMessage, session } from '@/lib/api'
 import { saveFile } from '@/lib/download'
@@ -91,6 +91,7 @@ function ProfileSection() {
 }
 
 function PasswordSection() {
+  const email = useAuth().user?.email ?? ''
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [repeat, setRepeat] = useState('')
@@ -120,9 +121,12 @@ function PasswordSection() {
     <Section title="Смена пароля" hint="После смены пароля нужно будет войти заново на всех устройствах.">
       <FormError message={error} />
       <form onSubmit={change} className="max-w-sm" noValidate>
-        <Field label="Текущий пароль" id="current_password" type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
-        <Field label="Новый пароль" id="new_password" type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
-        <Field label="Новый пароль ещё раз" id="new_password2" type="password" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
+        {/* e-mail аккаунта для менеджера паролей (Chrome, Edge, Safari, Google): без него он не знает, у какой записи
+            обновить пароль, и на телефоне потом подставляет старый (жалоба владельца 02.12.2026) */}
+        <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
+        <PasswordField label="Текущий пароль" id="current_password" name="current-password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+        <PasswordField label="Новый пароль" id="new_password" name="new-password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+        <PasswordField label="Новый пароль ещё раз" id="new_password2" autoComplete="new-password" value={repeat} onChange={(e) => setRepeat(e.target.value)} />
         <button type="submit" disabled={busy || !current || !next} className={button}>
           {busy ? 'Меняем…' : 'Сменить пароль'}
         </button>
