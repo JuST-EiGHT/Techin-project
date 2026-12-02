@@ -85,7 +85,8 @@ def realization_state(year: int, month: int, today: date, have: bool) -> str:
 
 def months(days: dict[date, str | None], realization: dict[tuple[int, int], list[tuple[str, str]]], today: date,
            count: int) -> list[Month]:
-    """Последние count месяцев (с текущим), новые сверху. days — день → xlsx | api | None (из P&L-покрытия, 3.2);
+    """Последние count месяцев (с текущим), новые сверху; недели внутри месяца — тоже новые сверху (TEH-275: периоды
+    идут снизу вверх, как месяцы). days — день → xlsx | api | None (из P&L-покрытия, 3.2);
     realization — (год, месяц) → [(источник, id отчёта)]."""
     out = []
     for i in range(count):
@@ -110,6 +111,7 @@ def months(days: dict[date, str | None], realization: dict[tuple[int, int], list
                 day += timedelta(days=1)
             weeks.append(w)
             d = end + timedelta(days=1)
+        weeks.reverse()  # новые недели сверху
         reports = realization.get((first.year, first.month), [])
         out.append(Month(first.year, first.month, first, last, weeks,
                          realization_state(first.year, first.month, today, bool(reports)),
