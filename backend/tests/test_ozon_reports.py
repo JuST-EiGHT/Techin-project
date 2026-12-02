@@ -48,8 +48,9 @@ def test_coverage_weeks_and_months():
     assert (sep.realization, sep.realization_sources, oct_.realization, aug.realization) == ("have", ["api"], "current",
                                                                                           "missing")
     states = [(w.start.day, w.end.day, w.state) for w in sep.weeks]
-    assert states == [(1, 6, "xlsx"), (7, 13, "xlsx"), (14, 20, "api"), (21, 27, "none"), (28, 30, "none")]
-    assert sep.missing == 10 and oct_.weeks[-1].state == "future"  # после сегодняшнего — не ждём
+    # недели — как месяцы: новые сверху, старые внизу (TEH-275)
+    assert states == [(28, 30, "none"), (21, 27, "none"), (14, 20, "api"), (7, 13, "xlsx"), (1, 6, "xlsx")]
+    assert sep.missing == 10 and oct_.weeks[0].state == "future"  # после сегодняшнего — не ждём
     # отчёт за прошлый месяц Ozon формирует до 5-го — раньше это не дыра
     assert rc.realization_state(2026, 9, date(2026, 10, 3), False) == "not_yet"
     assert rc.realization_state(2026, 9, date(2026, 10, 6), False) == "missing"
