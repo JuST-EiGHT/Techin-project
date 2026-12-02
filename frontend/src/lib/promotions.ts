@@ -157,6 +157,8 @@ export const MARGIN_TEXT: Record<MarginLevel, string> = { negative: 'text-bad', 
  * BUSINESS_LOGIC §7) и кандидаты. */
 export type PromoTab = 'ok' | 'low' | 'negative' | 'none' | 'candidates'
 export const PROMO_TAB_VALUES: PromoTab[] = ['ok', 'low', 'negative', 'none', 'candidates']
+/** Вкладка страницы акции: «Все» (TEH-257) или группа по марже. */
+export type PromoView = 'all' | PromoTab
 export function promoTabs(low: number): { value: PromoTab; label: string; hint: string }[] {
   const pct = `${String(low).replace('.', ',')} %`
   return [
