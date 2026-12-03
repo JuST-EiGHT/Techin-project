@@ -11,9 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import referral as eng
 from app.engine import referral_orders as ro
-from app.engine.sales import RETURN, REVENUE
+from app.engine.sales import REVENUE, sale_kind
 from app.integrations.xlsx import traffic as parser
-from app.integrations.xlsx.common import norm
 from app.models.accrual import Accrual
 from app.models.posting import Posting, PostingItem
 from app.models.referral import ReferralParticipant
@@ -59,8 +58,8 @@ async def _candidates(db: AsyncSession, store_id: uuid.UUID, key: tuple[str, str
         order = ro.order_of(pnum)
         if not order or not ro.fits(key, order):
             continue
-        kind = norm(type_name)
-        if kind not in (REVENUE, RETURN):
+        kind = sale_kind(type_name)
+        if kind is None:
             continue
         c = by.setdefault(order, ro.Candidate(order))
         if sku:

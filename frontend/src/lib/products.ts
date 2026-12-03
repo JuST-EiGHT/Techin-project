@@ -150,7 +150,7 @@ export const COLUMNS: { key: ColumnKey; label: string; hint: string; first: 'asc
   { key: 'price', label: 'Цена', hint: 'Ваша цена в Ozon', first: 'desc' },
   { key: 'min_price', label: 'Мин. цена', hint: 'Минимальная цена в Ozon: ниже неё цена в акциях не опустится. Не задана — «—»', first: 'desc' },
   { key: 'sold', label: 'Продано', hint: 'Штук за выбранный период — по начислениям Ozon', first: 'desc' },
-  { key: 'revenue', label: 'Выручка', hint: 'За выбранный период — строки «Выручка» в начислениях', first: 'desc' },
+  { key: 'revenue', label: 'Выручка', hint: 'За выбранный период — строки «Сумма реализации» в начислениях', first: 'desc' },
   { key: 'profit', label: 'Прибыль', hint: 'До налога за выбранный период — как в «Прибыли по товарам»; без себестоимости — «—»', first: 'desc' },
   { key: 'commission', label: 'Комиссия', hint: 'Комиссия Ozon за продажу (FBO), % и ₽ от текущей цены', first: 'desc' },
   { key: 'cost', label: 'Себестоимость', hint: 'За 1 шт. без НДС, на сегодня', first: 'desc' },

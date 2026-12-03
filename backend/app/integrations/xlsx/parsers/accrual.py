@@ -9,6 +9,7 @@
 from collections.abc import Sequence
 from decimal import Decimal
 
+from app.engine import accrual_types
 from app.integrations.xlsx.common import (
     ReportParseError,
     Row,
@@ -38,7 +39,6 @@ COL_ALIASES: dict[str, tuple[str, ...]] = {
     "id": ("id начислен", "номер начислен"),
 }
 REQUIRED = {"type": "Тип начисления", "sum": "Сумма итого, руб."}
-REVENUE_TYPE = "выручка"
 
 
 def find_column(header: Row, aliases: Sequence[str]) -> int | None:
@@ -111,7 +111,7 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
                 amount=parsed,
                 raw={title: text for j, title in titles if (text := cell_text(cell(row, j)))},
             ))
-        if norm(type_raw) != REVENUE_TYPE:
+        if not accrual_types.is_revenue(type_raw):  # «Выручка», в новом формате — «Сумма реализации»
             continue
         revenue_base += amount
         ledger.add(
@@ -133,8 +133,9 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
             "Это не операции Ozon — похоже на итоги или пометки, добавленные в файл вручную."
         )
     if ledger.rows == 0:
-        warnings.append("В отчёте нет строк с типом «Выручка» — продаж за период нет, маржу посчитать нельзя.")
-    warnings.extend(ledger.warnings("«Выручка»"))
+        warnings.append("В отчёте нет строк «Сумма реализации» («Выручка» в старых отчётах) — продаж за период нет, "
+                        "маржу посчитать нельзя.")
+    warnings.extend(ledger.warnings("«Сумма реализации»"))
 
     data = NormalizedReportData(
         report_type="accrual",

@@ -266,7 +266,7 @@ def _money(value: Decimal) -> Decimal:
 
 # ---------- доход и расходы из отчёта Ozon ----------
 
-INCOME_RETURNS = ("возврат выручки",)  # уменьшают доход, а не идут в расходы
+INCOME_RETURNS = ("возврат выручки", "возврат суммы реализации")  # уменьшают доход, а не идут в расходы
 
 
 def split_accruals(by_type: dict[str, Decimal]) -> tuple[Decimal, Decimal]:
