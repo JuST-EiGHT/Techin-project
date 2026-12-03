@@ -396,7 +396,7 @@ function PeriodView({
         <PnLBody
           figures={{
             revenue: data.revenue_base,
-            revenueHint: 'начисления «Выручка»',
+            revenueHint: 'начисления «Сумма реализации»',
             received: pnl.effective_total,
             receivedHint:
               manual !== null

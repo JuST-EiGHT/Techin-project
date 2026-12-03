@@ -315,8 +315,8 @@ async def sale_events(db: AsyncSession, user_id: uuid.UUID, start: date, end: da
     posting_offers = await pnl_data.posting_offers(db, user_id, numbers)
     events, names = [], {}
     for i, ln in enumerate(lines):
-        kind = norm(ln.type_name)
-        if kind not in (sales_engine.REVENUE, sales_engine.RETURN):
+        kind = sales_engine.sale_kind(ln.type_name)
+        if kind is None:
             continue
         offer = ln.offer_id
         if not offer and ln.posting_number and len(offers := posting_offers.get(ln.posting_number, set())) == 1:

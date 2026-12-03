@@ -263,7 +263,7 @@ export function ProductsView({
               value={String(t.products)}
               hint={narrowed ? `из ${all.products} · продано ${t.qty} шт.` : `продано ${t.qty} шт.`}
             />
-            <Stat label="Выручка" value={rub(t.revenue)} hint={narrowed ? 'по найденным' : 'строки «Выручка»'} />
+            <Stat label="Выручка" value={rub(t.revenue)} hint={narrowed ? 'по найденным' : 'строки «Сумма реализации»'} />
             <Stat
               label="Прибыль по товарам"
               value={narrowed && t.products === 0 ? '—' : rub(t.profit)}

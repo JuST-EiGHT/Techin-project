@@ -115,6 +115,9 @@ export function periodLabel(r: { period: string; period_start: string | null; pe
 export { Badge } from '@/components/ui'
 
 /** Процент: «12,5 %», минус — типографский «−» (DESIGN.md §8), нет данных — «—». */
+/** Строка продажи в начислениях: «Сумма реализации» (с ноября 2026), в старых отчётах — «Выручка». */
+export const isRevenueType = (name: string) => ['выручка', 'сумма реализации'].includes(name.trim().toLowerCase().replace(/\s+/g, ' '))
+
 export const pctText = (v: string | null) =>
   v === null ? '—' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−')} %`
 
@@ -253,7 +256,7 @@ export function ReportFigures({ report }: { report: ReportItem }) {
 export function reportFigures(report: ReportItem): FiguresData {
   return {
     revenue: report.revenue_base,
-    revenueHint: report.report_type === 'accrual' ? 'начисления «Выручка»' : 'итого реализовано',
+    revenueHint: report.report_type === 'accrual' ? 'начисления «Сумма реализации»' : 'итого реализовано',
     received: report.effective_total,
     receivedHint: report.manual_total !== null ? `по отчёту ${rub(report.auto_total)}` : 'по отчёту',
     receivedManual: report.manual_total !== null,
@@ -515,7 +518,7 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
             pct={pct(name)}
             value={rubSigned(v)}
             valueClass="text-ok"
-            className={`hover:bg-soft ${name.trim().toLowerCase() === 'выручка' ? 'font-semibold' : ''}`}
+            className={`hover:bg-soft ${isRevenueType(name) ? 'font-semibold' : ''}`}
             testid="type-row"
           />
         ))}

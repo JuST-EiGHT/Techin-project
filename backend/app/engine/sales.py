@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.engine.accrual_types import RETURN, REVENUE, sale_kind
 from app.engine.product_pnl import LineIn
-from app.integrations.xlsx.common import norm
 
 ZERO = Decimal(0)
-REVENUE, RETURN = "выручка", "возврат выручки"
+__all__ = ["RETURN", "REVENUE"]  # продажа и возврат — по engine/accrual_types («Выручка» и «Сумма реализации»)
 MIN_DAYS = 7  # меньше дней с данными в окне — среднее не считаем
 
 
@@ -33,8 +33,8 @@ def aggregate(lines: list[LineIn], posting_offers: dict[str, set[str]]) -> tuple
     out: dict[tuple[date, str], DaySales] = {}
     unattributed = 0
     for ln in lines:
-        kind = norm(ln.type_name)
-        if kind not in (REVENUE, RETURN):
+        kind = sale_kind(ln.type_name)
+        if kind is None:
             continue
         offer = ln.offer_id
         if not offer and ln.posting_number and len(offers := posting_offers.get(ln.posting_number, set())) == 1:

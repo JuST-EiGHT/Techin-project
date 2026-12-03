@@ -24,19 +24,20 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
+from app.engine import accrual_types
 from app.integrations.xlsx.common import norm
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
 
 # группы начислений по названию типа Ozon (названия меняются — сопоставляем по словам; norm: ё → е)
-REVENUE = "выручка"
-RETURN = "возврат выручки"
-SALES_TYPES = ("выручка", "баллы за скидки", "программы партнеров")  # «Продажи» Ozon: по цене продавца
+REVENUE = accrual_types.REVENUE  # и «Сумма реализации» (новый формат Ozon) — accrual_types
+RETURN = accrual_types.RETURN
+SALES_TYPES = (*accrual_types.REVENUE_NAMES, "баллы за скидки", "программы партнеров")  # «Продажи» Ozon: по цене продавца
 COMMISSION_WORDS = ("вознаграждени",)  # вознаграждение за продажу, возврат вознаграждения
 RETURNS_WORDS = ("обратн", "невыкуп", "возврат")  # обратная логистика, обработка возвратов, отмен и невыкупов
 # возврат выручки, баллов и партнёрских выплат — сторона продаж, а не расход на возврат; компенсации — доход
-NOT_RETURNS_WORDS = ("выручк", "балл", "партнерск", "программ", "компенсац", "возмещени")
+NOT_RETURNS_WORDS = ("выручк", "реализац", "балл", "партнерск", "программ", "компенсац", "возмещени")
 STORAGE_WORDS = ("хранени", "размещени")
 ADS_WORDS = ("продвижени", "реклам", "трафарет", "оплата за клик", "оплата за заказ", "звездн", "отзыв")
 LOGISTICS_WORDS = (
@@ -50,7 +51,7 @@ SHARE_NEAR_DAYS = 3  # нет долей хранения за день — бе
 def group_of(type_name: str) -> str:
     """revenue | commission | logistics | returns | ads | storage | other."""
     t = norm(type_name)
-    if t == REVENUE:
+    if accrual_types.is_revenue(t):
         return "revenue"
     if any(w in t for w in COMMISSION_WORDS):
         return "commission"
@@ -286,7 +287,7 @@ def compute(
                 acc = costs.setdefault(offer, [ZERO, ZERO])
                 acc[0] += cost
                 acc[1] += qty
-        elif norm(ln.type_name) == RETURN:
+        elif accrual_types.is_return(ln.type_name):
             row.returned_qty += ln.quantity or 1
             if post:
                 post.returned = True
