@@ -503,11 +503,14 @@ type CovWeek = {
   missing: number
   state: 'xlsx' | 'api' | 'mixed' | 'partial' | 'none' | 'future'
   missing_ranges: { date_from: string; date_to: string }[]
+  report_id: string | null // отчёт по начислениям, которым закрыта неделя
 }
 type CovMonth = {
   year: number
   month: number
   title: string
+  date_from: string
+  date_to: string
   days: number
   missing: number
   realization: 'have' | 'current' | 'not_yet' | 'missing'
@@ -525,15 +528,27 @@ const WEEK_TEXT: Record<CovWeek['state'], string> = {
 }
 const short = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`
 const weekDays = (w: CovWeek) => Math.round((Date.parse(w.date_to) - Date.parse(w.date_from)) / 86400000) + 1
+const pnlHref = (from: string, to: string, today: string) => `/dashboard/finance/pnl?period=custom&from=${from}&to=${to < today ? to : today}`
+/** Куда ведёт неделя (решение владельца 03.12.2026): закрыта файлом — этот отчёт по начислениям, иначе — P&L за её дни;
+ *  ещё не наступила — никуда. */
+const weekHref = (w: CovWeek, today: string) =>
+  w.report_id ? `/dashboard/analytics/reports/${w.report_id}` : w.state === 'future' ? null : pnlHref(w.date_from, w.date_to, today)
+/** Месяц: отчёт о реализации, а если его нет — P&L за месяц. */
+const monthHref = (m: CovMonth, today: string) =>
+  m.realization_ids[0] ? `/dashboard/analytics/reports/${m.realization_ids[0]}` : pnlHref(m.date_from, m.date_to, today)
 
 function Coverage({ onFetch }: { onFetch: (y: number, m: number) => void }) {
   const [months, setMonths] = useState(6)
   const [data, setData] = useState<CovMonth[] | null>(null)
+  const [today, setToday] = useState('')
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
     api
-      .get<{ months: CovMonth[] }>('/reports/coverage', { params: { months } })
-      .then(({ data }) => setData(data.months))
+      .get<{ today: string; months: CovMonth[] }>('/reports/coverage', { params: { months } })
+      .then(({ data }) => {
+        setToday(data.today)
+        setData(data.months)
+      })
       .catch((err) => setError(errorMessage(err)))
   }, [months])
   if (error) return <FormError message={error} />
@@ -552,28 +567,57 @@ function Coverage({ onFetch }: { onFetch: (y: number, m: number) => void }) {
       {data.map((m) => (
         <section key={`${m.year}-${m.month}`} className="rounded-xl border border-line bg-card" data-testid="coverage-month">
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-            <h2 className="mr-auto font-semibold">{m.title}</h2>
+            <h2 className="mr-auto font-semibold">
+              <Link
+                href={monthHref(m, today)}
+                className="hover:text-accent"
+                title={m.realization_ids[0] ? 'Открыть отчёт о реализации за месяц' : 'Отчёта о реализации нет — открыть P&L за месяц'}
+                data-testid="coverage-month-link"
+              >
+                {m.title}
+              </Link>
+            </h2>
             {m.missing > 0 && <Badge tone="bad">нет данных за {m.missing} дн.</Badge>}
             <RealizationState m={m} onFetch={onFetch} />
           </div>
           <ul className="divide-y divide-line">
-            {m.weeks.map((w) => (
+            {m.weeks.map((w) => {
+              const href = weekHref(w, today)
+              const dates = (
+                <>
+                  <span className="tabular-nums text-muted group-hover:text-accent">
+                    {short(w.date_from)}–{short(w.date_to)}
+                  </span>
+                  {/* доли — от всех дней недели: ещё не наступившие остаются серыми */}
+                  <span className="flex h-2.5 overflow-hidden rounded-full bg-line">
+                    <span className="bg-ok/70" style={{ width: `${(w.xlsx / weekDays(w)) * 100}%` }} />
+                    <span className="bg-accent/70" style={{ width: `${(w.api / weekDays(w)) * 100}%` }} />
+                    <span className="bg-bad/50" style={{ width: `${(w.missing / weekDays(w)) * 100}%` }} />
+                  </span>
+                </>
+              )
+              return (
               <li key={w.date_from} className="grid grid-cols-[6.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1 px-4 py-2 text-sm sm:grid-cols-[7rem_minmax(0,1fr)_14rem]" data-testid="coverage-week" data-state={w.state}>
-                <span className="tabular-nums text-muted">
-                  {short(w.date_from)}–{short(w.date_to)}
-                </span>
-                {/* доли — от всех дней недели: ещё не наступившие остаются серыми */}
-                <span className="flex h-2.5 overflow-hidden rounded-full bg-line">
-                  <span className="bg-ok/70" style={{ width: `${(w.xlsx / weekDays(w)) * 100}%` }} />
-                  <span className="bg-accent/70" style={{ width: `${(w.api / weekDays(w)) * 100}%` }} />
-                  <span className="bg-bad/50" style={{ width: `${(w.missing / weekDays(w)) * 100}%` }} />
-                </span>
+                {/* даты и полоска — одна ссылка: отчёт недели или P&L за её дни */}
+                {href ? (
+                  <Link
+                    href={href}
+                    className="group col-span-2 grid grid-cols-subgrid items-center gap-x-3 rounded-md"
+                    title={w.report_id ? 'Открыть отчёт по начислениям за эту неделю' : 'Отчёта за неделю нет — открыть P&L за эти дни'}
+                    data-testid="coverage-week-link"
+                  >
+                    {dates}
+                  </Link>
+                ) : (
+                  <span className="col-span-2 grid grid-cols-subgrid items-center gap-x-3">{dates}</span>
+                )}
                 <span className={`col-span-2 text-xs sm:col-span-1 ${w.state === 'partial' || w.state === 'none' ? 'text-bad' : 'text-muted'}`}>
                   {WEEK_TEXT[w.state]}
                   {w.missing > 0 && `: нет ${w.missing_ranges.map((r) => (r.date_from === r.date_to ? short(r.date_from) : `${short(r.date_from)}–${short(r.date_to)}`)).join(', ')}`}
                 </span>
               </li>
-            ))}
+              )
+            })}
           </ul>
           {m.missing > 0 && (
             <p className="border-t border-line px-4 py-2 text-xs text-muted">

@@ -195,6 +195,7 @@ class CoverageWeek(BaseModel):
     missing: int
     state: Literal["xlsx", "api", "mixed", "partial", "none", "future"]
     missing_ranges: list[CoverageRange]
+    report_id: str | None = None  # отчёт по начислениям, которым закрыта неделя (больше всего дней); нет файла — null
 
 
 class CoverageMonth(BaseModel):

@@ -187,6 +187,10 @@ async def test_coverage_api_and_catalog(client, tokens, sessions, monkeypatch):
     assert weeks["2026-09-07"]["state"] == "xlsx" and weeks["2026-09-14"]["state"] == "api"
     assert weeks["2026-09-01"]["missing_ranges"] == [{"date_from": "2026-09-01", "date_to": "2026-09-06"}]
     assert sep["missing"] == 30 - 14
+    # нажатие на неделю открывает отчёт, которым она закрыта; без файла — нет отчёта (откроется P&L недели)
+    report_id = (await client.get("/api/v1/reports", params={"report_type": "accrual"}, headers=auth(tokens))).json()["items"][0]["id"]
+    assert weeks["2026-09-07"]["report_id"] == report_id
+    assert weeks["2026-09-14"]["report_id"] is None and weeks["2026-09-01"]["report_id"] is None
 
     analytics = (await client.get("/api/v1/reports/catalog", headers=auth(tokens))).json()
     finance = (await client.get("/api/v1/reports/catalog", params={"scope": "finance"}, headers=auth(tokens))).json()

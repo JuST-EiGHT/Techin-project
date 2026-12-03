@@ -26,6 +26,7 @@ from app.integrations.ozon.errors import OzonAPIError, OzonAuthError, OzonNotCon
 from app.integrations.ozon.factory import get_ozon_client
 from app.integrations.ozon_reports import REALIZATION_SUFFIX
 from app.integrations.xlsx import CostProvider
+from app.models.accrual import SOURCE_XLSX
 from app.models.report import API, DOC_ERROR, DOC_READY, REQUESTED, OzonDocument, Report
 from app.services import pnl_data
 from app.services import reports as report_svc
@@ -225,7 +226,20 @@ async def coverage(db: AsyncSession, store_id: uuid.UUID, months: int = 6) -> di
     """Чем закрыты последние месяцы: недели (файл / API / дыры) и отчёт о реализации."""
     today = today_msk()
     start = cov.add_months(cov.month_start(today), -(months - 1))
-    days = (await pnl_data.coverage(db, store_id, start, today, "auto")).days
+    cover = await pnl_data.coverage(db, store_id, start, today, "auto")
+    days = cover.days
+
+    def week_report(w) -> str | None:
+        """Отчёт по начислениям, которым закрыта неделя (нажатие на неделю открывает его): больше всего дней из файла,
+        при равенстве — тот, что закрывает более поздние дни. Файла за неделю нет — None. За день считается отчёт,
+        загруженный позже (`pnl_data.coverage`), — его и открываем."""
+        counts: dict[str, tuple[int, date]] = {}
+        for d, report in cover.report_of_day.items():
+            if w.start <= d <= w.end and days.get(d) == SOURCE_XLSX:
+                n, last = counts.get(str(report.id), (0, d))
+                counts[str(report.id)] = (n + 1, max(last, d))
+        return max(counts, key=lambda rid: counts[rid]) if counts else None
+
     realization: dict[tuple[int, int], list[tuple[str, str]]] = {}
     for r in (await db.execute(select(Report).where(
         Report.user_id == store_id, Report.deleted_at.is_(None), Report.report_type == "realization",
@@ -240,7 +254,8 @@ async def coverage(db: AsyncSession, store_id: uuid.UUID, months: int = 6) -> di
             "realization_sources": m.realization_sources, "realization_ids": m.realization_ids,
             "weeks": [{"date_from": w.start, "date_to": w.end, "days": w.days, "xlsx": w.xlsx, "api": w.api,
                        "missing": len(w.missing), "state": w.state,
-                       "missing_ranges": [{"date_from": a, "date_to": b} for a, b in pnl_data.ranges(w.missing)]}
+                       "missing_ranges": [{"date_from": a, "date_to": b} for a, b in pnl_data.ranges(w.missing)],
+                       "report_id": week_report(w)}
                       for w in m.weeks],
         })
     return {"today": today, "months": out}
