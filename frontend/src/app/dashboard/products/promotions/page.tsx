@@ -126,7 +126,7 @@ function Promotions() {
   const show: Show = SHOWS.includes(showParam as Show) ? (showParam as Show) : 'available'
   const [search, setSearch] = useReturnState('promotions.search', '')
   const counts: Record<Show, number> = {
-    all: promotions?.length ?? 0,
+    all: current.length,
     available: promotions?.filter((p) => !ended(p)).length ?? 0,
     participating: promotions?.filter((p) => !ended(p) && p.is_participating).length ?? 0,
     not_participating: promotions?.filter((p) => !ended(p) && !p.is_participating).length ?? 0,
@@ -134,11 +134,9 @@ function Promotions() {
   }
   const q = search.trim().toLowerCase()
   const inShow = (p: Promotion) =>
-    show === 'all' || (show === 'ended' ? ended(p) : !ended(p) && (show === 'available' || (show === 'participating') === p.is_participating))
-  // TEH-257: «Все» — идущие и завершённые вместе, завершённые — в конце
-  const shown = (promotions ?? [])
-    .filter((p) => inShow(p) && (!q || p.title.toLowerCase().includes(q)))
-    .sort((a, b) => (show === 'all' ? Number(ended(a)) - Number(ended(b)) : 0))
+    show === 'ended' ? ended(p) : !ended(p) && (show === 'all' || show === 'available' || (show === 'participating') === p.is_participating)
+  // TEH-257: «Все» — все действующие акции (участвую и нет); завершённые — только своей вкладкой
+  const shown = (promotions ?? []).filter((p) => inShow(p) && (!q || p.title.toLowerCase().includes(q)))
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -199,7 +197,7 @@ function Promotions() {
                   value={show}
                   onChange={(v) => go(v === 'available' ? {} : { show: v })}
                   items={[
-                    { value: 'all', label: 'Все', count: counts.all, title: 'идущие и завершённые акции' },
+                    { value: 'all', label: 'Все', count: counts.all, title: 'все действующие акции — где участвуете и где нет' },
                     { value: 'available', label: 'Доступные', count: counts.available },
                     { value: 'participating', label: 'Участвую', count: counts.participating },
                     { value: 'not_participating', label: 'Не участвую', count: counts.not_participating },
