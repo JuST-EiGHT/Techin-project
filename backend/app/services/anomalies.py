@@ -285,11 +285,37 @@ async def _discounts(db: AsyncSession, ctx: Context) -> list[det.Check]:
     return [det.discount_requests(items, ctx.now, ctx.th)]
 
 
+async def _ladder(db: AsyncSession, ctx: Context) -> list[det.Check]:
+    """Лесенка акций (шаг 9.2): у товаров с открытой лесенкой — действия, которые пора отправить, и устаревший план."""
+    from app.engine import promo_ladder as lad
+    from app.models.promo_ladder import PromoLadder
+    from app.services import promo_ladder
+
+    ids = list((await db.execute(select(PromoLadder.product_id).where(
+        PromoLadder.user_id == ctx.user_id, PromoLadder.closed_at.is_(None)))).scalars())
+    if not ids:
+        return [det.ladder_reminders([])]
+    lctx = await promo_ladder.load(db, ctx.user_id, ids, ctx.now)
+    items: list[det.LadderItem] = []
+    for data in lctx.products.values():
+        plan = promo_ladder.build(data, lctx.settings, lctx.now)
+        p = data.product
+        for t in plan.todo:
+            if not (t.ready(lctx.now) or t.kind == lad.CABINET):
+                continue
+            items.append(det.LadderItem(p.id, p.offer_id, p.name, t.kind, t.key, t.title, t.reason, t.price,
+                                        t.deadline, t.urgent))
+        if plan.stale:
+            items.append(det.LadderItem(p.id, p.offer_id, p.name, "stale", None, "план лесенки устарел — пересчитать",
+                                        " ".join(plan.stale[:3]), None, None, False))
+    return [det.ladder_reminders(items)]
+
+
 # порядок важен: товары дают «нулевой остаток» и архив для продаж
 GATHERERS = (("products", _products), ("sales", _sales), ("prices", _prices), ("payouts", _payouts),
              ("bank", _bank), ("cash_gap", _cash_gap), ("uncategorized", _uncategorized),
              ("sync", _sync), ("finance_data", _finance_data), ("reports", _reports), ("discounts", _discounts),
-             ("traffic", _traffic))
+             ("traffic", _traffic), ("ladder", _ladder))
 
 
 async def active(db: AsyncSession, user_id: uuid.UUID) -> list[Anomaly]:

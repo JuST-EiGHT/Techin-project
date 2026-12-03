@@ -47,6 +47,12 @@ class Promotion(Base):
     potential_products_count: Mapped[int | None] = mapped_column(Integer)
     # «Эластичный бустинг» и «Скидка на сток»: с 6.10.2026 участвует весь остаток (BUSINESS_LOGIC §9)
     whole_stock: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # условия акции (шаг 9.2a): сколько ваших товаров Ozon не пускает, нужен ли промокод, для части покупателей,
+    # сумма заказа; текст условий — description
+    banned_products_count: Mapped[int | None] = mapped_column(Integer)
+    is_voucher_action: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    with_targeting: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    order_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -85,6 +91,13 @@ class PromotionProduct(Base):
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # вышел; NULL — участвует сейчас
     min_stock: Mapped[int | None] = mapped_column(Integer)  # кандидат: сколько штук Ozon требует минимум
     recommended_stock: Mapped[int | None] = mapped_column(Integer)  # кандидат: сколько Ozon советует заявить
+    # бустинг товара в акции (9.2a, у «Эластичного» и «Максимального бустинга»): сейчас, минимум, максимум, % — и при
+    # каких ценах (больше бустинг — ниже цена); текущее состояние Ozon, как цена в акции
+    current_boost: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    min_boost: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    max_boost: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    price_min_elastic: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    price_max_elastic: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 

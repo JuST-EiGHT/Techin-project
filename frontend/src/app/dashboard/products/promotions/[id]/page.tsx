@@ -16,6 +16,7 @@ import { SearchBox } from '@/components/filters'
 import { SyncRefresh } from '@/components/sync'
 import { pctText, rub } from '@/components/reports'
 import { Badge, HelpTip, PageHeader, Stat, StatGrid, Tabs, buttonClass } from '@/components/ui'
+import { PromoTermsPanel, TermChips, TermsButton } from '@/components/promo-terms'
 import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
 import {
@@ -67,6 +68,7 @@ function PromotionPage() {
   const [error, setError] = useState<string | null>(null)
   const [action, setAction] = useState<{ row: PromoProductRow; mode: 'join' | 'leave' } | null>(null)
   const [done, setDone] = useState<string | null>(null)
+  const [termsOpen, setTermsOpen] = useState(false) // боковая панель «Условия акции» (9.2a)
   const [exporting, setExporting] = useState(false)
   const [search, setSearch] = useReturnState('promo.search', '')
   const [sort, setSort] = useReturnState<SortState<PromoSort>>('promo.sort', null)
@@ -140,6 +142,9 @@ function PromotionPage() {
                 {p.whole_stock && <Badge tone="warn">весь остаток</Badge>}
                 {p.is_frozen && <Badge tone="muted">заморожена</Badge>}
               </span>
+              {/* условия акции (9.2a): 2–3 главных — плашками, остальное — в панели справа */}
+              <TermChips terms={p.highlights ?? []} skip={['whole_stock', 'frozen', 'freeze']} />
+              <TermsButton onClick={() => setTermsOpen(true)} />
               <button
                 type="button"
                 onClick={exportXlsx}
@@ -304,6 +309,7 @@ function PromotionPage() {
           }}
         />
       )}
+      {termsOpen && <PromoTermsPanel promotionId={p.id} onClose={() => setTermsOpen(false)} />}
     </div>
   )
 }

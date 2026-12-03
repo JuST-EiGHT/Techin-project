@@ -9,6 +9,7 @@ import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
 import { PromoActionModal } from '@/components/promo-action'
 import { PromoHistory } from '@/components/promo-history'
+import { PromoTermsPanel, TermChips, TermsButton } from '@/components/promo-terms'
 import { pctText, rub } from '@/components/reports'
 import { SearchBox } from '@/components/filters'
 import { Badge, EmptyState, PageHeader, Panel, QuickTabs, Skeleton, Tabs, buttonClass } from '@/components/ui'
@@ -18,12 +19,13 @@ import { api, errorMessage } from '@/lib/api'
 import { MARGIN_TEXT, fmtDate, type AutoAddedResponse, type AutoAddedRow, type Promotion } from '@/lib/promotions'
 import { SortTh, num, useSort } from '@/components/table'
 import { useReturnState } from '@/lib/return-to'
+import { LADDER_HREF } from '@/lib/promo-ladder'
 
 type SyncStatus = {
   has_active_key: boolean
   promotions: { last_run: { status: string; error: string | null } | null; last_success_at: string | null }
 }
-type Tab = 'all' | 'auto' | 'history'
+type Tab = 'all' | 'auto' | 'history' | 'ladder'
 // «Доступные» убраны (03.12.2026): совпадали с «Все»; старая ссылка ?show=available открывает «Все»
 type Show = 'all' | 'participating' | 'not_participating' | 'ended'
 const SHOWS: Show[] = ['all', 'participating', 'not_participating', 'ended']
@@ -66,6 +68,7 @@ function Promotions() {
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [termsOf, setTermsOf] = useState<string | null>(null) // боковая панель «Условия акции» (9.2a)
   const wasActive = useRef(false)
 
   const loadPromotions = useCallback(async () => {
@@ -152,11 +155,13 @@ function Promotions() {
         <Tabs
           label="Акции"
           value={tab}
-          onChange={(t) => go(t === 'all' ? {} : { tab: t })}
+          onChange={(t) => (t === 'ladder' ? router.push(LADDER_HREF) : go(t === 'all' ? {} : { tab: t }))}
           items={[
             { value: 'all', label: 'Список акций', count: counts.all },
             { value: 'auto', label: 'Добавлены автоматически', count: autoCount, tone: 'warn' },
             { value: 'history', label: 'История участия' },
+            // лесенка акций (шаг 9.2) — своя страница
+            { value: 'ladder', label: 'Рекомендуемые акции' },
           ]}
           itemTestid={(t) => `tab-${t}`}
         />
@@ -220,7 +225,7 @@ function Promotions() {
               ) : (
                 <div className="space-y-3" data-testid="promo-cards">
                   {shown.map((p) => (
-                    <PromotionCard key={p.id} p={p} ended={ended(p)} />
+                    <PromotionCard key={p.id} p={p} ended={ended(p)} onTerms={() => setTermsOf(p.id)} />
                   ))}
                 </div>
               )}
@@ -229,6 +234,7 @@ function Promotions() {
           </div>
         )}
       </div>
+      {termsOf && <PromoTermsPanel promotionId={termsOf} onClose={() => setTermsOf(null)} />}
     </div>
   )
 }
@@ -274,13 +280,13 @@ function PromoSummary({ promotions, autoCount, onAuto }: { promotions: Promotion
 }
 
 /** Карточка акции, как у Ozon: даты и тип — серым, плашки справа, название, «участвуют N» и «можно добавить N». */
-function PromotionCard({ p, ended }: { p: Promotion; ended: boolean }) {
+function PromotionCard({ p, ended, onTerms }: { p: Promotion; ended: boolean; onTerms: () => void }) {
   const discount = p.discount_value && Number(p.discount_value) > 0 ? `скидка ${Number(p.discount_value).toLocaleString('ru-RU')}${p.discount_type === 'PERCENT' ? ' %' : ' ₽'}` : null
   const margin = p.avg_margin === null ? null : Number(p.avg_margin)
   return (
-    <Link
-      href={`/dashboard/products/promotions/${p.id}`}
-      className={`block rounded-xl border bg-card p-4 shadow-card transition-colors hover:border-accent/50 ${p.urgent ? 'border-bad/50' : 'border-line'} ${ended ? 'opacity-70' : ''}`}
+    // карточка целиком ведёт на акцию (ссылка заголовка растянута на всю карточку); «Условия →» — поверх неё (9.2a)
+    <div
+      className={`relative rounded-xl border bg-card p-4 shadow-card transition-colors hover:border-accent/50 ${p.urgent ? 'border-bad/50' : 'border-line'} ${ended ? 'opacity-70' : ''}`}
       data-testid="promotion"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -309,7 +315,18 @@ function PromotionCard({ p, ended }: { p: Promotion; ended: boolean }) {
           {p.is_participating ? <Badge tone="ok">Участвую</Badge> : <Badge tone="muted">Не участвую</Badge>}
         </span>
       </div>
-      <h2 className="mt-1.5 font-semibold leading-snug">{p.title}</h2>
+      <h2 className="mt-1.5 font-semibold leading-snug">
+        <Link href={`/dashboard/products/promotions/${p.id}`} className="after:absolute after:inset-0 after:rounded-xl">
+          {p.title}
+        </Link>
+      </h2>
+      {(p.highlights?.length || p.description) && (
+        <div className="relative z-10 mt-1.5 flex flex-wrap items-center gap-1">
+          {/* весь остаток и заморозка — уже плашками выше */}
+          <TermChips terms={p.highlights ?? []} skip={['whole_stock', 'frozen', 'freeze']} />
+          <TermsButton onClick={onTerms} />
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
         <span className="text-muted">
           Участвуют <span className="font-medium text-fg">{p.products_active}</span> {goods(p.products_active)}
@@ -328,7 +345,7 @@ function PromotionCard({ p, ended }: { p: Promotion; ended: boolean }) {
           </span>
         )}
       </div>
-    </Link>
+    </div>
   )
 }
 

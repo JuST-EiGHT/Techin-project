@@ -14,7 +14,8 @@
   изменилось), unknown — Ozon не ответил. Каждая попытка, и отказ проверок тоже, — в audit_log: до и после, запрос и
   ответ Ozon, IP, User-Agent.
 - Меняем только цену. Минимальную и зачёркнутую — нет: зачёркнутую — в кабинете Ozon (решение владельца 17.10.2026),
-  цена не ниже неё блокируется проверкой.
+  цена не ниже неё блокируется проверкой. Исключение — защитный подъём лесенки акций (шаг 9.2, решение владельца
+  01.12.2026): `new_old_price` — новая зачёркнутая уходит в том же запросе, что и цена.
 
 Установка цены идемпотентна (повтор ставит ту же цену), поэтому обычные повторы клиента Ozon при сбое сети не вредят.
 """
@@ -148,10 +149,11 @@ def margins(ctx: pricing.PricingContext, product: Product, before: Decimal | Non
 
 async def preview(
     db: AsyncSession, user_id: uuid.UUID, product: Product, new_price: Decimal, reason: str | None = None,
-    rollback_of: PriceChange | None = None,
+    rollback_of: PriceChange | None = None, new_old_price: Decimal | None = None,
 ) -> dict:
     """Что будет, если поставить цену, — и можно ли. Сохраняется как предпросмотр (preview_id), в Ozon не меняем.
-    rollback_of — откат этого изменения (шаг 6.4): цена — ровно прежняя, правила отката §8."""
+    rollback_of — откат этого изменения (шаг 6.4): цена — ровно прежняя, правила отката §8. new_old_price — новая
+    зачёркнутая вместе с ценой (только защитный подъём лесенки акций, 9.2)."""
     warnings: list[str] = []
     fresh = True
     try:
@@ -170,7 +172,9 @@ async def preview(
             + ". Перед применением сервис проверит её в Ozon ещё раз."
         )
     rb = await price_safety.rollback_info(db, rollback_of) if rollback_of is not None else None
-    [(_, safety)] = await price_safety.check(db, user_id, [price_safety.Proposal(product, new_price, rollback=rb)])
+    [(_, safety)] = await price_safety.check(
+        db, user_id, [price_safety.Proposal(product, new_price, rollback=rb, new_old_price=new_old_price)]
+    )
     errors = list(safety.errors)
     if product.is_archived:
         errors.insert(0, ARCHIVED)
@@ -186,6 +190,8 @@ async def preview(
         min_price_before=positive(snap.min_price) if snap is not None else None, is_dry_run=True, is_applied=False,
         status=PREVIEW, errors=errors or None, warnings=warnings or None,
         rollback_of_id=rollback_of.id if rollback_of is not None else None,
+        old_price_before=positive(snap.old_price) if snap is not None and new_old_price is not None else None,
+        old_price_after=new_old_price,
     )
     db.add(row)
     ctx = await pricing.load(db, user_id, [product])
@@ -204,6 +210,7 @@ async def preview(
         "price_checked_at": now if fresh else (utc(snap.snapshot_at) if snap is not None else None),
         "price_fresh": fresh, "reason": row.reason, **margins(ctx, product, cur, new_price),
         "rollback_of": _rolled(rollback_of) if rollback_of is not None else None,
+        "old_price_after": new_old_price,
     }
 
 
@@ -226,8 +233,11 @@ async def rollback_preview(db: AsyncSession, user_id: uuid.UUID, change_id: uuid
     )
 
 
-def state(price: Decimal | None, min_price: Decimal | None = None) -> dict:
-    return {"price": _s(price), "min_price": _s(min_price)}
+def state(price: Decimal | None, min_price: Decimal | None = None, old_price: Decimal | None = None) -> dict:
+    out = {"price": _s(price), "min_price": _s(min_price)}
+    if old_price is not None:  # зачёркнутую меняет только защитный подъём лесенки (9.2)
+        out["old_price"] = _s(old_price)
+    return out
 
 
 def ozon_failure(exc: OzonAPIError) -> tuple[str, str, int, str]:
@@ -299,7 +309,7 @@ async def apply(db: AsyncSession, user_id: uuid.UUID, preview_id: uuid.UUID, req
         id=uuid.uuid4(), user_id=user_id, product_id=product.id, offer_id=product.offer_id, created_at=_now(),
         change_type=pv.change_type, reason=pv.reason, price_before=pv.price_before, price_after=new_price,
         min_price_before=pv.min_price_before, is_dry_run=False, is_applied=False, status=UNKNOWN, preview_id=pv.id,
-        rollback_of_id=pv.rollback_of_id,
+        rollback_of_id=pv.rollback_of_id, old_price_before=pv.old_price_before, old_price_after=pv.old_price_after,
     )
     original = await db.get(PriceChange, pv.rollback_of_id) if pv.rollback_of_id else None
     action = ROLLBACK_ACTION if original is not None else ACTION
@@ -307,8 +317,9 @@ async def apply(db: AsyncSession, user_id: uuid.UUID, preview_id: uuid.UUID, req
     def log(status: str, **kw) -> None:
         audit.record(
             db, user_id, action=action, entity_type=audit_model.PRICE_ENTITY, entity_id=str(attempt.id),
-            product_id=product.id, status=status, before=state(attempt.price_before, attempt.min_price_before),
-            after=state(new_price, attempt.min_price_before), request=request, **kw,
+            product_id=product.id, status=status,
+            before=state(attempt.price_before, attempt.min_price_before, attempt.old_price_before),
+            after=state(new_price, attempt.min_price_before, attempt.old_price_after), request=request, **kw,
         )
 
     async def stop(status: str, journal: str, code: int, text: str, **kw) -> None:
@@ -344,10 +355,14 @@ async def apply(db: AsyncSession, user_id: uuid.UUID, preview_id: uuid.UUID, req
                 errors.append(
                     "Минимальная цена в Ozon изменилась после предпросмотра — рассчитайте последствия заново."
                 )
+            elif pv.old_price_after is not None and positive(snap.old_price) != pv.old_price_before:
+                errors.append(
+                    "Зачёркнутая цена в Ozon изменилась после предпросмотра — рассчитайте последствия заново."
+                )
             # откат — по правилам отката: уже откатили, пока смотрели предпросмотр? цена с тех пор менялась?
             rb = await price_safety.rollback_info(db, original) if original is not None else None
             [(_, safety)] = await price_safety.check(
-                db, user_id, [price_safety.Proposal(product, new_price, rollback=rb)]
+                db, user_id, [price_safety.Proposal(product, new_price, rollback=rb, new_old_price=pv.old_price_after)]
             )
             errors += safety.errors
             attempt.warnings = safety.warnings or None
@@ -362,8 +377,10 @@ async def apply(db: AsyncSession, user_id: uuid.UUID, preview_id: uuid.UUID, req
                 await db.rollback()
                 raise PriceUpdateError(409, "Этот предпросмотр уже применяют — обновите страницу.") from exc
 
-            body = {"prices": [{"product_id": product.ozon_product_id, "price": f"{new_price:.2f}",
-                                "currency_code": "RUB"}]}
+            item = {"product_id": product.ozon_product_id, "price": f"{new_price:.2f}", "currency_code": "RUB"}
+            if pv.old_price_after is not None:  # лесенка акций (9.2): зачёркнутая — в том же запросе
+                item["old_price"] = f"{pv.old_price_after:.2f}"
+            body = {"prices": [item]}
             req = {"method": "POST", "path": IMPORT_PATH, "body": body}
             try:
                 data = await client.request("POST", IMPORT_PATH, body)
@@ -385,7 +402,10 @@ async def apply(db: AsyncSession, user_id: uuid.UUID, preview_id: uuid.UUID, req
     now = _now()
     last = (await latest_prices(db, [product.id])).get(product.id)
     attrs = {f: getattr(last, f) if last is not None else None for f in PRICE_FIELDS}
-    if (snap_new := changed_snapshot(product.id, last, {**attrs, "price": new_price}, now)) is not None:
+    new_attrs = {**attrs, "price": new_price}
+    if pv.old_price_after is not None:
+        new_attrs["old_price"] = pv.old_price_after
+    if (snap_new := changed_snapshot(product.id, last, new_attrs, now)) is not None:
         db.add(snap_new)  # то, что поставили; синхронизация добавит снимок, если Ozon в итоге покажет другое
     attempt.status, attempt.is_applied = APPLIED, True
     log(audit_model.APPLIED, ozon_request=req, ozon_response=resp)

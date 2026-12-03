@@ -62,6 +62,8 @@ SECTIONS: tuple[Section, ...] = (
             (det.PROMO_AUTO_ADDED,), ("yellow",)),
     Section("discounts", "Заявки на скидку", "Покупатель просит скидку — новая заявка ждёт решения; заявка скоро "
             "истечёт — красная.", (det.DISCOUNT_REQUEST,)),
+    Section("ladder", "Лесенка акций", "Пора войти в ступень лесенки, поднять цену в акции или выйти из неё, сделать "
+            "шаг защитного подъёма цены; план лесенки устарел.", (det.PROMO_LADDER,)),
     Section("prices", "Изменения цен", "Цена или комиссия Ozon заметно изменились за 7 дней — через сервис или нет.",
             (det.PRICE_CHANGE, det.COMMISSION_CHANGE)),
     Section("data", "Синхронизация и отчёты", "Ключ Ozon или токен банка не принят, данные давно не обновлялись, "
@@ -107,6 +109,7 @@ def legacy_sections(red: bool = True, yellow: bool = False, auto_promo: bool = T
                auto_promo=SectionPrefs(telegram=auto_promo), data=SectionPrefs(telegram=data),
                traffic=SectionPrefs(telegram=True),
                discounts=SectionPrefs(),  # раздел шага 4.3a: новые заявки и «скоро истечёт» — сразу, любой важности
+               ladder=SectionPrefs(),  # лесенка акций (9.2): пора действовать — сразу, любой важности
                automation=SectionPrefs())
     return out
 

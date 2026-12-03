@@ -36,6 +36,7 @@ export type SectionKey =
   | 'payouts'
   | 'auto_promo'
   | 'discounts'
+  | 'ladder'
   | 'prices'
   | 'data'
   | 'traffic'

@@ -14,6 +14,15 @@ NO_COST_NOTE = (
 )
 
 
+class TermOut(BaseModel):
+    """Условие акции (9.2a): коротко — для плашки, подробнее — для панели; source: ozon | product | text (из описания)."""
+
+    key: str
+    label: str
+    detail: str | None = None
+    source: str
+
+
 class PromotionResponse(BaseModel):
     id: uuid.UUID
     ozon_action_id: int
@@ -42,6 +51,14 @@ class PromotionResponse(BaseModel):
     no_margin: int  # маржу не посчитать: нет себестоимости, комиссии или логистики
     urgent: bool  # «СРОЧНО»: заморозка сегодня или завтра — потом список товаров не поменять
     synced_at: datetime
+    # условия акции (9.2a): описание Ozon обычным текстом, «Условия участия» из него, все условия и 2–3 главных
+    description: str | None = None
+    conditions: str | None = None
+    banned_products_count: int | None = None
+    is_voucher_action: bool = False
+    with_targeting: bool = False
+    terms: list[TermOut] = []
+    highlights: list[TermOut] = []
 
 
 class PromoProduct(BaseModel):
@@ -87,6 +104,12 @@ class PromotionProductResponse(BaseModel):
     unit_profit: Decimal | None = None  # остаётся с 1 шт. при цене в акции, до налога на прибыль
     whole_stock_profit: Decimal | None = None  # «весь остаток» (§9): если по цене в акции уйдёт весь остаток
     other_promotions: list[OtherPromotion] = []  # товар уже участвует в других идущих акциях; дешевле — первыми
+    # бустинг товара в акции (9.2a): сейчас, минимум, максимум, % — и цены, при которых он максимальный / минимальный
+    current_boost: Decimal | None = None
+    min_boost: Decimal | None = None
+    max_boost: Decimal | None = None
+    price_min_elastic: Decimal | None = None
+    price_max_elastic: Decimal | None = None
 
 
 class PromotionProductsResponse(BaseModel):

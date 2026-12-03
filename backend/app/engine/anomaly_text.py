@@ -32,12 +32,13 @@ TYPE_TITLES = {
     det.MISSING_COST: "Продажи без себестоимости",
     det.DEEPLINK_EXPIRING: "Диплинк скоро перестанет работать",
     det.DISCOUNT_REQUEST: "Заявка на скидку",
+    det.PROMO_LADDER: "Лесенка акций",
 }
 UNITS = {
     det.SALES_DROP: "шт./день", det.SALES_GROWTH: "шт./день", det.PRICE_CHANGE: "₽", det.COMMISSION_CHANGE: "%",
     det.LOW_MARGIN: "%", det.LOW_STOCK: "дн.", det.PROMO_AUTO_ADDED: "%", det.PROMO_LOSS: "%", det.PAYOUT_MISSED: "₽",
     det.PAYOUT_DIFF: "₽", det.BANK_MISSING: "₽", det.BANK_DIFF: "₽", det.CASH_GAP: "₽", det.UNCATEGORIZED: "шт.",
-    det.EXCESS_STOCK: "дн.", det.ACCRUAL_GAPS: "дн.", det.DISCOUNT_REQUEST: "₽",
+    det.EXCESS_STOCK: "дн.", det.ACCRUAL_GAPS: "дн.", det.DISCOUNT_REQUEST: "₽", det.PROMO_LADDER: "₽",
 }
 SYNC_WINDOW = "/dashboard?sync=1"  # открывает окно «Синхронизация» (10.2)
 
@@ -312,5 +313,12 @@ def describe(
         return Text(title, f"Покупатель просит скидку {ask}{price}. Решить нужно{until}. {verdict}",
                     f"/dashboard/products/discounts?task={d.get('task_id')}" if d.get("task_id")
                     else "/dashboard/products/discounts")
+
+    if type_ == det.PROMO_LADDER:
+        who = product_name or d.get("name") or d.get("offer_id") or "товар"
+        link = "/dashboard/products/promotions/ladder" + (f"?product={product_id}" if product_id else "")
+        deadline = d.get("deadline")
+        until = f" Срок — до {_time(deadline)}." if deadline else ""
+        return Text(f"{who}: {d.get('title') or 'лесенка акций'}", f"{d.get('reason') or ''}{until}".strip(), link)
 
     return Text(TYPE_TITLES.get(type_, type_), "", None)
