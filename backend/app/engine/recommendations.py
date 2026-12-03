@@ -175,11 +175,11 @@ def price_below_min(d: ProductData) -> Recommendation | None:
     pct = ((d.min_price - d.price) / d.price * 100).quantize(Decimal("0.1"), ROUND_HALF_UP)
     loss_unit = -d.unit_profit if d.unit_profit is not None and d.unit_profit < 0 else None
     money = _money(loss_unit * d.avg_daily * RISK_DAYS) if loss_unit and d.avg_daily else None
-    margin = f" — маржа {num(d.margin)} %" if d.margin is not None else ""
+    margin = f", маржа {num(d.margin)} %" if d.margin is not None else ""
     loss = f", с каждой продажи минус {rub(loss_unit)}" if loss_unit else ""
-    target = f", целевая — {rub(d.target_price)}" if d.target_price is not None else ""
+    target = f", целевая: {rub(d.target_price)}" if d.target_price is not None else ""
     why = (f"Цена {rub(d.price)} ниже минимальной {rub(d.min_price)}{margin}{loss}; {_per_day(d.avg_daily)}. "
-           f"Без убытка — от {rub(d.min_price)} (+{num(pct)} %){target}.")
+           f"Без убытка: от {rub(d.min_price)} (+{num(pct)} %){target}.")
     return Recommendation(
         PRICE, f"price:{d.product.id}", f"Проверить цену {d.product.offer_id}", why, BASIS[PRICE], "Проверить цену",
         f"/dashboard/products/prices?product={d.product.id}", d.product, money, "убыток за 30 дней",

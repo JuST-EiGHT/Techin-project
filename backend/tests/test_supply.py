@@ -293,7 +293,7 @@ async def seller(sessions, client, tokens, stocks_ozon):  # noqa: F811
     # 40), CM в Казань 2 (больше туда ничего; до коробки 6 — 84 дня > 60 — не везём)
     await orders.ozon_recs([(TH, EKB, 30, None), (ACB, SPB, 8, None), (ACB, NSK, 3, "HIGH"), (RS, KRD, 40, None),
                             (CM, KZN, 2, None)], {NSK: "Новосибирск", KRD: "Краснодар", KZN: "Казань"})
-    # CM продаётся в Екатеринбурге 0,05 в день: по продажам ⌈2,6⌉ = 3 шт. — едет вместе с TH (минимум — на кластер)
+    # CM продаётся в Екатеринбурге 0,05 в день: по продажам ⌈2,6⌉ = 3 шт. — едет вместе с TH (минимум: на кластер)
     await orders.metric(CM, 154, EKB, "Екатеринбург", "0.05")
     # свой склад: TH 9 шт. за 30 дней, 3 за неделю; свободно 12 − 2 = 10 — закупка по заказам, как в 5.2
     await orders.loaded("FBS")
@@ -480,5 +480,5 @@ async def test_export_xlsx(client, tokens, seller):
     ]
     assert table[-1][0] == "Итого" and table[-1][6] == 158
     notes = [c.value for c in wb["Параметры"]["A"] if c.value]
-    assert "Итого: в Ozon — 152 шт., закупить на свои склады — 6 шт." in notes
+    assert "Итого: в Ozon 152 шт., закупить на свои склады 6 шт." in notes
     assert any(n.startswith("Рекомендует Ozon — Ozon в API это число не присылает") for n in notes)

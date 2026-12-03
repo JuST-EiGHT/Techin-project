@@ -12,8 +12,7 @@ Ozon — с плюсом, уменьшают расходы), плюс себе�
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
-from app.engine import product_pnl
-from app.integrations.xlsx.common import norm
+from app.engine import accrual_types, product_pnl
 
 ZERO = Decimal(0)
 CENT = Decimal("0.01")
@@ -33,7 +32,7 @@ def group_of(type_name: str) -> str:
     оплата за заказ и за клик) и хранение — своими группами."""
     base = product_pnl.group_of(type_name)
     if base == "other":
-        return RETURNS if norm(type_name) == product_pnl.RETURN else OTHER
+        return RETURNS if accrual_types.is_return(type_name) else OTHER
     return {"revenue": REVENUE, "commission": COMMISSION, "logistics": LOGISTICS, "returns": RETURNS, "ads": ADS,
             "storage": STORAGE}[base]
 

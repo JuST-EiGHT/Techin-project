@@ -108,7 +108,7 @@ export const DEFAULT_THRESHOLDS: Thresholds = { critical: 7, low: 14, excess: 60
 
 /** «5,5» — дробные по-русски; null — «—». */
 export const num = (v: string | number | null) =>
-  v === null || v === undefined ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 1 })
+  v === null || v === undefined ? '—' : Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 1 }).replace('-', '−')
 
 /** Продажи в день: до сотых — «0,03», а не «0». */
 export const perDay = (v: string | null) =>

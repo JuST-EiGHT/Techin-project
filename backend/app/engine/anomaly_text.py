@@ -206,7 +206,7 @@ def describe(
     if type_ == det.BANK_DIFF:
         diff = (Decimal(after) - Decimal(before)) if after is not None and before is not None else None
         return Text(f"Выплата Ozon {_day(d.get('day'))}: на счёт пришло {rub(after)}",
-                    f"Ozon выплатил {rub(before)}, в банке {_day(d.get('bank_day'))} — {rub(after)} (разница {rub(diff)}).",
+                    f"Ozon выплатил {rub(before)}, в банке {_day(d.get('bank_day'))}: {rub(after)} (разница {rub(diff)}).",
                     _payout_link(d.get("day")))
 
     if type_ == det.CASH_GAP:
@@ -216,7 +216,7 @@ def describe(
         else:
             title = f"Остаток ниже порога с {_day(d.get('first_day'))}"
             text = f"По прогнозу остаток опустится ниже вашего порога {rub(threshold)} {_day(d.get('first_day'), True)}"
-        return Text(title, f"{text}; минимум — {rub(after)} {_day(d.get('min_day'))}. Перенесите платежи или "
+        return Text(title, f"{text}; минимум: {rub(after)} {_day(d.get('min_day'))}. Перенесите платежи или "
                            "запланируйте поступления — «Календарь».",
                     f"/dashboard/planning/calendar?day={d['first_day']}" if d.get("first_day") else "/dashboard/planning/calendar")
 

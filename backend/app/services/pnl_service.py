@@ -84,7 +84,7 @@ def coverage_warnings(cov: pnl_data.Coverage) -> list[str]:
     api_days, missing = cov.count(SOURCE_API), cov.missing
     if api_days:
         warnings.append(
-            f"По данным Ozon API — {api_days} дн. из {len(cov.days)}: они могут расходиться с личным кабинетом "
+            f"По данным Ozon API {api_days} дн. из {len(cov.days)}: они могут расходиться с личным кабинетом "
             "(оговорка Ozon). Для точного P&L загрузите отчёт по начислениям за эти дни."
         )
     if missing and cov.data_source != "none":

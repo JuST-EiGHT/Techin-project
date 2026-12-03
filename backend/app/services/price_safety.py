@@ -332,7 +332,7 @@ class PriceSafetyChecker:
                 "Измените её обычным способом."
             )
         if rb.price_after is not None and c.new_price != rb.price_before:
-            r.errors.append(f"Откат возвращает ровно прошлую цену — {rub(rb.price_before)}.")
+            r.errors.append(f"Откат возвращает ровно прошлую цену: {rub(rb.price_before)}.")
         if rb.min_price_after is not None and c.new_min_price != rb.min_price_before:
             r.errors.append("Откат возвращает ровно прошлую минимальную цену.")
         # откат меняет только то, что меняло изменение, — иначе через него прошла бы любая цена без лимита 20 %

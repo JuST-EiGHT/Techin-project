@@ -81,11 +81,11 @@ function Abc() {
             <p className="text-sm text-muted" data-testid="abc-notes">
               {data.loss.count > 0 && (
                 <span className="text-bad">
-                  Убыточных — {data.loss.count} ({formatLoss(data.loss.value)}): они в группе C, их доля не считается.{' '}
+                  Убыточных: {data.loss.count} ({formatLoss(data.loss.value)}): они в группе C, их доля не считается.{' '}
                 </span>
               )}
               {data.unknown > 0 && (
-                <span className="text-warn">Без себестоимости — {data.unknown}: прибыль неизвестна, группы по прибыли нет.</span>
+                <span className="text-warn">Без себестоимости: {data.unknown}: прибыль неизвестна, группы по прибыли нет.</span>
               )}
             </p>
           )}

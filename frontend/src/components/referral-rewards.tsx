@@ -42,7 +42,7 @@ import {
 
 const fmtDay = (iso: string) => new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })
 const rub = (v: string | number | null | undefined) =>
-  v === null || v === undefined || v === '' ? '—' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`
+  v === null || v === undefined || v === '' ? '—' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 })} ₽`.replace('-', '−')
 
 const STATUS_TONE: Record<string, Tone> = {
   bought: 'ok', returned: 'bad', cancelled: 'muted', waiting: 'warn', not_found: 'muted', ambiguous: 'muted', no_number: 'muted',

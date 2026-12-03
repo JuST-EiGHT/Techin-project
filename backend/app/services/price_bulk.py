@@ -151,7 +151,7 @@ def strategy_items(
             if lo is not None and not lo <= price <= hi:
                 step = hi if price > hi else lo
                 item.note = (
-                    f"По стратегии — {rub(price)}, за один раз можно до {rub(step)}: ставим её, остальное — следующим "
+                    f"По стратегии: {rub(price)}, за один раз можно до {rub(step)}: ставим её, остальное — следующим "
                     "шагом не раньше чем через час."
                 )
                 item.price = step

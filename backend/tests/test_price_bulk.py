@@ -92,7 +92,7 @@ async def test_strategies_and_groups(client, tokens, sessions, ozon):  # noqa: F
     p = (await bulk_preview(client, tokens, strategy={"kind": "percent", "value": "30"}, product_ids=ids(env, 1001))).json()
     [item] = p["items"]
     assert (item["group"], item["price_after"]) == ("ok", "648.00")
-    assert "По стратегии — 702,00 ₽, за один раз можно до 648,00 ₽" in item["note"]
+    assert "По стратегии: 702,00 ₽, за один раз можно до 648,00 ₽" in item["note"]
     p = (await bulk_preview(client, tokens, strategy={"kind": "percent", "value": "30", "limit_step": False},
                             product_ids=ids(env, 1001))).json()
     assert p["items"][0]["group"] == "blocked" and any("больше 20 %" in e for e in p["items"][0]["errors"])
@@ -104,7 +104,7 @@ async def test_strategies_and_groups(client, tokens, sessions, ozon):  # noqa: F
     assert p["items"][0]["price_after"] == calc["target_price"] and p["description"] == "Целевая маржа 20 %"
     p = (await bulk_preview(client, tokens, strategy={"kind": "min_plus", "value": "10"}, product_ids=ids(env, 1001))).json()
     wanted = (D(calc["min_price"]) * D("1.1")).quantize(D("0.01"))  # ниже −20 % — за один раз только до 432 ₽
-    assert p["items"][0]["price_after"] == "432.00" and f"По стратегии — {wanted:.2f}".replace(".", ",") in p["items"][0]["note"]
+    assert p["items"][0]["price_after"] == "432.00" and f"По стратегии: {wanted:.2f}".replace(".", ",") in p["items"][0]["note"]
 
     # цена не меняется — менять нечего
     p = (await bulk_preview(client, tokens, strategy={"kind": "percent", "value": "0"}, product_ids=ids(env, 1001, 1003))).json()

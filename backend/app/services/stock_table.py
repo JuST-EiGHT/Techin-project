@@ -198,7 +198,7 @@ def to_xlsx(data: dict) -> bytes:
         "остаток товара / продажи в день.",
         "Стоимость запаса — остаток × себестоимость с НДС на сегодня; нет себестоимости — не посчитана (а не 0).",
         f"Итого: {t['available']} шт., стоимость {t['stock_value'] or 0:.2f} ₽"
-        + (f"; без себестоимости — {t['without_cost']} товаров" if t["without_cost"] else ""),
+        + (f"; без себестоимости: {t['without_cost']} товаров" if t["without_cost"] else ""),
     ]
     total = ["Итого", None, None, t["available"], None, t["in_transit"], None, None, None, None, t["stock_value"], None, None]
     return table_xlsx("Остатки", COLUMNS, rows, total=total, notes_title="Пояснения", notes=notes)

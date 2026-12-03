@@ -368,7 +368,7 @@ function Products() {
                         key={f.value}
                         checked={filters.includes(f.value)}
                         onChange={() => toggleFilter(f.value)}
-                        label={`${f.label} — ${c![f.count]}`}
+                        label={`${f.label}: ${c![f.count]}`}
                         hint={f.value === 'low_stock' ? `Запаса меньше чем на ${lowDays} дн. продаж` : f.hint}
                         testid={`filter-${f.value}`}
                       />

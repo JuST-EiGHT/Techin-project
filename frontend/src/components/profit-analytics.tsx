@@ -92,7 +92,7 @@ export function ProfitFigures({ s, costLabel }: { s: ProfitStructure; costLabel:
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="profit-figures">
       <Card href={`/dashboard/analytics/sales?${range(s.date_from, s.date_to)}`} label="Выручка" value={formatMetric(s.revenue, 'rub')} testid="figure-revenue">
         <Change pct={change(s.revenue, p?.revenue)} against={against} />
-        <Hint>{s.revenue === null ? 'нет данных за период' : (was(p?.revenue, 'rub') ?? 'строки «Выручка» Ozon')}</Hint>
+        <Hint>{s.revenue === null ? 'нет данных за период' : (was(p?.revenue, 'rub') ?? 'строки «Сумма реализации» Ozon')}</Hint>
       </Card>
       <Card href={null} label="Расходы" value={formatMetric(s.expenses, 'rub')} testid="figure-expenses">
         <Change pct={change(s.expenses, p?.expenses)} against={against} upIsBad />
@@ -109,7 +109,7 @@ export function ProfitFigures({ s, costLabel }: { s: ProfitStructure; costLabel:
       >
         <Change pct={change(s.profit, p?.profit)} against={against} />
         <Hint>{s.profit === null ? 'нет данных за период' : (was(p?.profit, 'rub') ?? 'до налога')}</Hint>
-        {s.net !== null && <Hint>после налога — {formatMetric(s.net, 'rub')}</Hint>}
+        {s.net !== null && <Hint>после налога: {formatMetric(s.net, 'rub')}</Hint>}
         {!store && s.profit !== null && <Hint>по товарам — без начислений, не относящихся к товару</Hint>}
       </Card>
       <Card href={store ? pnl : null} label={MARGIN.before.label} help={MARGIN.before.help} value={formatMetric(s.margin, 'pct')} testid="figure-margin">
@@ -180,7 +180,7 @@ export function ExpenseStructure({ s, filter }: { s: ProfitStructure; filter: An
         <h2 className="font-semibold">Структура расходов</h2>
         <span className="text-xs text-muted">
           {formatMetric(s.expenses, 'rub')}
-          {s.revenue !== null && Number(s.revenue) > 0 && ` — ${pct((Number(s.expenses) / Number(s.revenue)) * 100)} выручки`}
+          {s.revenue !== null && Number(s.revenue) > 0 && ` (${pct((Number(s.expenses) / Number(s.revenue)) * 100)} выручки)`}
         </span>
         {s.scope === 'store' && (
           <Link href={`/dashboard/finance/pnl?${range(s.date_from, s.date_to)}`} className="ml-auto text-xs text-accent hover:underline" data-testid="structure-pnl">
@@ -295,7 +295,7 @@ function GroupDetailView({ group, filter, against }: { group: Group; filter: Ana
       {detail && (
         <div>
           <h3 className="text-xs uppercase tracking-wider text-muted">
-            {detail.products.length ? `Товары — ${detail.products.length}` : 'Товаров нет'}
+            {detail.products.length ? `Товары: ${detail.products.length}` : 'Товаров нет'}
           </h3>
           <ul className="mt-1 divide-y divide-line">
             {shown.map((p) => {

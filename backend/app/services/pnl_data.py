@@ -16,7 +16,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from app.integrations.xlsx.common import norm
+from app.engine import accrual_types
 from app.integrations.xlsx.parsers.base import MISSING_COST_WARNING
 from app.models.accrual import SOURCE_API, SOURCE_XLSX, Accrual, AccrualDay, AccrualType
 from app.models.product import Product
@@ -24,7 +24,6 @@ from app.models.report import Report
 from app.schemas.report import ArticleSales, MissingCost, NormalizedReportData
 from app.services.costs import CostHistory
 
-REVENUE = "выручка"  # строки, по которым считается себестоимость проданного (как в отчёте по начислениям)
 ZERO = Decimal(0)
 Source = str  # auto | xlsx | api
 
@@ -194,7 +193,7 @@ def _line(a: Accrual, type_name: str, offer_id: str | None, name: str) -> Line:
 
 
 def is_revenue(line: Line) -> bool:
-    return norm(line.type_name) == REVENUE
+    return accrual_types.is_revenue(line.type_name)  # «Выручка» и «Сумма реализации»
 
 
 @dataclass

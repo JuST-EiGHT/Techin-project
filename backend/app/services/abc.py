@@ -122,7 +122,7 @@ def to_xlsx(data: dict, filter_text: str) -> bytes:
             for i in data["items"]]
     fmt = lambda iso: date.fromisoformat(iso).strftime("%d.%m.%Y")  # noqa: E731
     b = data["bounds"]
-    groups = "; ".join(f"{g['group']} — {g['count']} тов., {Decimal(g['share']):.1f} %" for g in data["groups"])
+    groups = "; ".join(f"{g['group']}: {g['count']} тов., {Decimal(g['share']):.1f} %" for g in data["groups"])
     return table_xlsx(
         "ABC-анализ", COLUMNS, rows,
         notes=[

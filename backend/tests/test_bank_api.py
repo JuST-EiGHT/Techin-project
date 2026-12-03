@@ -251,7 +251,7 @@ async def test_connect_verify_replace_disconnect_and_token_never_returned_or_log
         assert len(await req("GET", API, 200)) == 1
 
         ok = await req("POST", f"{API}/{conn['id']}/verify", 200)
-        assert ok["ok"] is True and ok["message"] == "Точка: доступ есть, счетов — 1"
+        assert ok["ok"] is True and ok["message"] == "Точка: доступ есть, счетов: 1"
         accounts.respond(401, json={"message": f"expired {TOKEN}-new"})  # даже если банк вернёт токен в ответе
         bad = await req("POST", f"{API}/{conn['id']}/verify", 200)
         assert bad["ok"] is False and bad["connection"]["status"] == "auth"

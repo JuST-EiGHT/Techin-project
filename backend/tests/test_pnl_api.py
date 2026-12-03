@@ -152,7 +152,7 @@ async def test_auto_xlsx_and_api_sources(client, tokens, sessions):
     assert auto["data_source"] == "mixed"
     assert (auto["coverage"]["xlsx_days"], auto["coverage"]["api_days"]) == (7, 1)
     assert auto["auto_total"] == str(Decimal("10955.83") + 800)
-    assert any(w.startswith("По данным Ozon API — 1 дн. из 8:") for w in auto["warnings"])
+    assert any(w.startswith("По данным Ozon API 1 дн. из 8:") for w in auto["warnings"])
 
     api = await pnl(client, tokens, WEEK_FROM, "2026-09-14", source="api")
     assert api["data_source"] == "api" and api["auto_total"] == "801.00"
@@ -160,7 +160,7 @@ async def test_auto_xlsx_and_api_sources(client, tokens, sessions):
     assert api["by_type"] == {"Выручка": "1001.00", "Вознаграждение за продажу": "-150.00", "Подписка Premium": "-50.00"}
     # себестоимость — по строкам «Выручка» с товаром: 3 шт. × 100 без НДС поставщика
     assert api["pnl"]["owed"] == "300.00" and api["pnl"]["profit_before_tax"] == "501.00"
-    assert any(w.startswith("По данным Ozon API — 2 дн. из 8:") for w in api["warnings"])
+    assert any(w.startswith("По данным Ozon API 2 дн. из 8:") for w in api["warnings"])
 
     xlsx = await pnl(client, tokens, WEEK_FROM, "2026-09-14", source="xlsx")
     assert xlsx["data_source"] == "xlsx" and xlsx["auto_total"] == "10955.83"

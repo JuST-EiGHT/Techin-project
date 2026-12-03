@@ -48,7 +48,7 @@ export type SalesTableData = {
 export type SalesEvent = ChartEvent & { count: number; link: string; items: { product: Ref; text: string; link: string }[] }
 
 const short = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`
-const num = (v: string | number) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 1 })
+const num = (v: string | number) => Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 1 }).replace('-', '−')
 
 function params(f: AnalyticsFilter) {
   return {

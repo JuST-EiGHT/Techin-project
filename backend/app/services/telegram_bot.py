@@ -115,7 +115,7 @@ async def cmd_status(db: AsyncSession, chat_id: int) -> str:
         for store_id, name in names.items() or {s.user_id: ""}.items():
             c = await anomalies.counts(db, store_id, notifier.prefs(s).muted_types())
             prefix = f"{html.escape(name)} — а" if len(names) > 1 else "А"
-            text += f"\n{prefix}ктивных уведомлений: {c['active']}, без «Ок» — {c['unread']} (красных {c['red']})."
+            text += f"\n{prefix}ктивных уведомлений: {c['active']}, без «Ок»: {c['unread']} (красных {c['red']})."
         lines.append(text)
     lines.append(f'<a href="{_site("/dashboard/alerts")}">Все уведомления →</a>')
     return "\n\n".join(lines)
