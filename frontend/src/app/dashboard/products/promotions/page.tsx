@@ -24,8 +24,9 @@ type SyncStatus = {
   promotions: { last_run: { status: string; error: string | null } | null; last_success_at: string | null }
 }
 type Tab = 'all' | 'auto' | 'history'
-type Show = 'available' | 'participating' | 'not_participating' | 'ended'
-const SHOWS: Show[] = ['available', 'participating', 'not_participating', 'ended']
+// «Доступные» убраны (03.12.2026): совпадали с «Все»; старая ссылка ?show=available открывает «Все»
+type Show = 'all' | 'participating' | 'not_participating' | 'ended'
+const SHOWS: Show[] = ['all', 'participating', 'not_participating', 'ended']
 
 const POLL_MS = 3000
 
@@ -69,7 +70,8 @@ function Promotions() {
 
   const loadPromotions = useCallback(async () => {
     try {
-      setPromotions((await api.get<Promotion[]>('/promotions')).data)
+      // с завершёнными: без них вкладки «Завершённые» и «Все» были бы пустыми (TEH-257)
+      setPromotions((await api.get<Promotion[]>('/promotions', { params: { include_finished: true } })).data)
       setReloadKey((k) => k + 1)
     } catch (err) {
       setError(errorMessage(err))
@@ -116,25 +118,25 @@ function Promotions() {
 
   const lastRun = sync?.promotions.last_run
   const lastSuccess = sync?.promotions.last_success_at
-  const autoCount = promotions?.reduce((n, p) => n + p.auto_added, 0) ?? 0
-  const urgent = promotions?.filter((p) => p.urgent) ?? []
   const today = new Date().toISOString().slice(0, 10)
   const ended = (p: Promotion) => Boolean(p.date_to && p.date_to.slice(0, 10) < today)
+  const current = promotions?.filter((p) => !ended(p)) ?? []
+  const autoCount = current.reduce((n, p) => n + p.auto_added, 0)
+  const urgent = current.filter((p) => p.urgent)
   const showParam = params.get('show')
-  const show: Show = SHOWS.includes(showParam as Show) ? (showParam as Show) : 'available'
+  const show: Show = SHOWS.includes(showParam as Show) ? (showParam as Show) : 'all'
   const [search, setSearch] = useReturnState('promotions.search', '')
   const counts: Record<Show, number> = {
-    available: promotions?.filter((p) => !ended(p)).length ?? 0,
+    all: current.length,
     participating: promotions?.filter((p) => !ended(p) && p.is_participating).length ?? 0,
     not_participating: promotions?.filter((p) => !ended(p) && !p.is_participating).length ?? 0,
     ended: promotions?.filter(ended).length ?? 0,
   }
   const q = search.trim().toLowerCase()
-  const shown = (promotions ?? []).filter(
-    (p) =>
-      (show === 'ended' ? ended(p) : !ended(p) && (show === 'available' || (show === 'participating') === p.is_participating)) &&
-      (!q || p.title.toLowerCase().includes(q)),
-  )
+  const inShow = (p: Promotion) =>
+    show === 'ended' ? ended(p) : !ended(p) && (show === 'all' || (show === 'participating') === p.is_participating)
+  // TEH-257: «Все» — все действующие акции (участвую и нет); завершённые — только своей вкладкой
+  const shown = (promotions ?? []).filter((p) => inShow(p) && (!q || p.title.toLowerCase().includes(q)))
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -152,7 +154,7 @@ function Promotions() {
           value={tab}
           onChange={(t) => go(t === 'all' ? {} : { tab: t })}
           items={[
-            { value: 'all', label: 'Список акций', count: counts.available },
+            { value: 'all', label: 'Список акций', count: counts.all },
             { value: 'auto', label: 'Добавлены автоматически', count: autoCount, tone: 'warn' },
             { value: 'history', label: 'История участия' },
           ]}
@@ -193,9 +195,9 @@ function Promotions() {
                 <QuickTabs
                   label="Какие акции показать"
                   value={show}
-                  onChange={(v) => go(v === 'available' ? {} : { show: v })}
+                  onChange={(v) => go(v === 'all' ? {} : { show: v })}
                   items={[
-                    { value: 'available', label: 'Доступные', count: counts.available },
+                    { value: 'all', label: 'Все', count: counts.all, title: 'все действующие акции — где участвуете и где нет' },
                     { value: 'participating', label: 'Участвую', count: counts.participating },
                     { value: 'not_participating', label: 'Не участвую', count: counts.not_participating },
                     { value: 'ended', label: 'Завершённые', count: counts.ended },
@@ -223,7 +225,7 @@ function Promotions() {
                 </div>
               )}
             </div>
-            <PromoSummary promotions={promotions.filter((p) => !ended(p))} autoCount={autoCount} onAuto={() => go({ tab: 'auto' })} />
+            <PromoSummary promotions={current} autoCount={autoCount} onAuto={() => go({ tab: 'auto' })} />
           </div>
         )}
       </div>

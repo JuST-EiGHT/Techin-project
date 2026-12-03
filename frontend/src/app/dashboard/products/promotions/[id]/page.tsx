@@ -27,6 +27,7 @@ import {
   tabOf,
   type PromoProductRow,
   type PromoTab,
+  type PromoView,
   type ProductsResponse,
 } from '@/lib/promotions'
 import { useLowMargin } from '@/lib/settings'
@@ -99,17 +100,18 @@ function PromotionPage() {
   const counts = Object.fromEntries(PROMO_TAB_VALUES.map((t) => [t, 0])) as Record<PromoTab, number>
   data?.items.forEach((r) => (counts[tabOf(r)] += 1))
   const first = PROMO_TAB_VALUES.find((t) => counts[t] > 0) ?? 'ok'
-  const asked = params.get('tab') as PromoTab | null
-  const tab: PromoTab = asked && PROMO_TAB_VALUES.includes(asked) ? asked : first
+  // TEH-257: «Все» — все товары акции и кандидаты сразу; по умолчанию — как раньше, первая непустая группа
+  const asked = params.get('tab')
+  const tab: PromoView = asked === 'all' ? 'all' : asked && PROMO_TAB_VALUES.includes(asked as PromoTab) ? (asked as PromoTab) : first
   const lowPct = `${String(low).replace('.', ',')} %`
-  const setTab = (t: PromoTab) => router.replace(`${pathname}?tab=${t}`, { scroll: false })
+  const setTab = (t: PromoView) => router.replace(`${pathname}?tab=${t}`, { scroll: false })
 
   if (error && !data) return <FormError message={error} />
   if (!data) return <p className="text-sm text-muted">Загрузка…</p>
 
   const p = data.promotion
   const q = search.trim().toLowerCase()
-  const picked = data.items.filter((r) => tabOf(r) === tab && (!q || `${r.product.offer_id} ${r.product.name ?? ''} ${r.product.ozon_sku ?? ''}`.toLowerCase().includes(q)))
+  const picked = data.items.filter((r) => (tab === 'all' || tabOf(r) === tab) && (!q || `${r.product.offer_id} ${r.product.name ?? ''} ${r.product.ozon_sku ?? ''}`.toLowerCase().includes(q)))
   const rows = sort ? sortRows(picked, sort.dir, PROMO_SORT[sort.key]) : picked
   const frozenText = p.is_frozen ? `С ${fmtDate(p.freeze_date)} акция заморожена: Ozon не даёт менять список товаров и повышать цены.` : null
   const discount = p.discount_value && Number(p.discount_value) > 0 ? ` · скидка ${Number(p.discount_value).toLocaleString('ru-RU')}${p.discount_type === 'PERCENT' ? ' %' : ' ₽'}` : ''
@@ -191,9 +193,12 @@ function PromotionPage() {
               label="Товары акции"
               value={tab}
               onChange={setTab}
-              items={promoTabs(low)
-                .filter((t) => t.value !== 'none' || counts.none > 0)
-                .map((t) => ({ value: t.value, label: t.label, count: counts[t.value], title: t.hint, tone: t.value === 'negative' ? ('bad' as const) : undefined }))}
+              items={[
+                { value: 'all' as PromoView, label: 'Все', count: data.items.length, title: 'все ваши товары в акции и те, что можно добавить' },
+                ...promoTabs(low)
+                  .filter((t) => t.value !== 'none' || counts.none > 0)
+                  .map((t) => ({ value: t.value, label: t.label, count: counts[t.value], title: t.hint, tone: t.value === 'negative' ? ('bad' as const) : undefined })),
+              ]}
               itemTestid={(t) => `promo-tab-${t}`}
             />
           </div>
@@ -208,7 +213,13 @@ function PromotionPage() {
           </div>
           {rows.length === 0 ? (
             <p className="border-t border-line px-4 py-6 text-center text-sm text-muted">
-              {q ? 'Ничего не нашлось — проверьте артикул или название.' : tab === 'candidates' ? 'Ozon сейчас не предлагает добавить в эту акцию другие ваши товары.' : 'Таких товаров в акции нет.'}
+              {q
+                ? 'Ничего не нашлось — проверьте артикул или название.'
+                : tab === 'candidates'
+                  ? 'Ozon сейчас не предлагает добавить в эту акцию другие ваши товары.'
+                  : tab === 'all'
+                    ? 'В этой акции пока нет ваших товаров, и Ozon не предлагает их добавить.'
+                    : 'Таких товаров в акции нет.'}
             </p>
           ) : (
             <div className="overflow-x-auto border-t border-line">
@@ -222,7 +233,11 @@ function PromotionPage() {
                       {...th('price')}
                       align="right"
                       className="px-3 py-2.5 font-medium"
-                      title={tab === 'candidates' ? 'Максимальная цена, по которой Ozon примет товар в акцию; под ней — ваша цена без акции' : 'Цена для покупателя во время акции; под ней — ваша цена без акции и скидка'}
+                      title={
+                        tab === 'candidates'
+                          ? 'Максимальная цена, по которой Ozon примет товар в акцию; под ней — ваша цена без акции'
+                          : `Цена для покупателя во время акции; под ней — ваша цена без акции и скидка${tab === 'all' ? '. У товаров, которые можно добавить, — цена входа: «до …»' : ''}`
+                      }
                       sub={<span className="text-[11px]">ваша цена · скидка</span>}
                     >
                       {tab === 'candidates' ? 'Цена входа' : 'Цена в акции'}
