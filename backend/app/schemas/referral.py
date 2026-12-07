@@ -1,4 +1,5 @@
-"""Реферальная программа (шаг 11.7): настройки, участники, отметка «отправлено»."""
+"""Реферальная программа (шаги 11.7–11.10): настройки, участники, отметка «отправлено», покупки друзей, награды, тексты
+сообщений и напоминания."""
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
@@ -34,9 +35,40 @@ class ReportCoverage(BaseModel):
     sources: tuple[date, date] | None
 
 
+class PlaceholderOut(BaseModel):
+    key: str  # в тексте — {key}
+    hint: str
+    required: bool
+    sample: str  # для примера «как увидит человек»
+
+
+class MessageTemplate(BaseModel):
+    """Шаблон сообщения участнику (шаг 11.10): текущий текст, по умолчанию ли он, подстановки, пример."""
+
+    text: str
+    default: str
+    is_default: bool
+    placeholders: list[PlaceholderOut]
+    preview: str  # текст с примером подстановок
+
+
+class Messages(BaseModel):
+    invite: MessageTemplate  # приглашение с личной ссылкой
+    reward: MessageTemplate  # промокод в награду
+    channel: str  # где обычно отправляют — для «Скопировать и отметить отправленным»
+
+
+class Reminders(BaseModel):
+    report_days: int  # напомнить загрузить отчёт «по заказам», если последний старше N дней
+    codes_min: int  # напомнить, если свободных промокодов меньше N; 0 — не напоминать
+    defaults: bool
+
+
 class ReferralSettings(BaseModel):
     reward: RewardRule | None = None
     reports: ReportCoverage | None = None
+    messages: Messages | None = None
+    reminders: Reminders | None = None
     program: ProgramOut
     utm_prefix: str | None  # префикс магазина (11.1); нет — ссылки не собрать
     campaign: str | None  # utm_campaign программы целиком; нет префикса — null
@@ -96,6 +128,7 @@ class Participant(BaseModel):
     deleted: bool
     stats: "FriendStats"
     rewards: "Rewards"
+    message: str = ""  # приглашение по шаблону (11.10): скопировать и вставить в чат Ozon
 
 
 class FriendStats(BaseModel):
@@ -119,6 +152,7 @@ class IssuedCode(BaseModel):
     issued_at: datetime
     sent_on: date | None
     sent_channel: str | None
+    message: str = ""  # сообщение с промокодом по шаблону (11.10)
 
 
 class Rewards(BaseModel):
@@ -246,6 +280,19 @@ class ActionRow(BaseModel):
     codes: int
     issued: int
     free: int
+
+
+class MessagesUpdate(BaseModel):
+    """Пустой текст или как по умолчанию — действует текст по умолчанию."""
+
+    invite: str | None = Field(None, max_length=4000)
+    reward: str | None = Field(None, max_length=4000)
+    channel: Channel = "ozon_chat"
+
+
+class RemindersUpdate(BaseModel):
+    report_days: int
+    codes_min: int
 
 
 class RewardSentIn(BaseModel):

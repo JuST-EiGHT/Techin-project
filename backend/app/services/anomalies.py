@@ -311,11 +311,36 @@ async def _ladder(db: AsyncSession, ctx: Context) -> list[det.Check]:
     return [det.ladder_reminders(items)]
 
 
+async def _referral(db: AsyncSession, ctx: Context) -> list[det.Check]:
+    """Реферальная программа (шаг 11.10): отчёт «по заказам», положенные и не отправленные промокоды, запас кодов."""
+    from app.integrations.xlsx import traffic as traffic_parser
+    from app.models.referral import ReferralParticipant, ReferralProgram
+    from app.services import referral, referral_rewards, traffic_reports
+
+    parts = list((await db.scalars(select(ReferralParticipant).where(
+        ReferralParticipant.user_id == ctx.user_id, ReferralParticipant.deleted_at.is_(None)))).all())
+    if not parts:
+        return det.referral_reminders(None)
+    rows = await referral._rows(db, ctx.user_id, parts)
+    sent = [r for r in rows if r.status == "sent"]
+    cov = await traffic_reports.coverage(db, ctx.user_id, traffic_parser.ORDERS)
+    acts = await referral_rewards.actions(db, ctx.user_id)
+    days, codes_min = referral.reminders_of(await db.get(ReferralProgram, ctx.user_id))
+    return det.referral_reminders(det.ReferralState(
+        today=ctx.today, sent=len(sent),
+        first_sent=min((r.sent.sent_on for r in sent if r.sent and r.sent.sent_on), default=None),
+        report_end=cov[1] if cov else None, report_days=days,
+        awaiting=[det.ReferralAwaiting(r.id, r.name, r.rewards.available, r.stats.bought,
+                                       sum(1 for c in r.rewards.codes if c.sent_on is None)) for r in rows],
+        free_codes=sum(a["free"] for a in acts if a["active"]),
+        had_actions=any(a["status"] == referral_rewards.APPLIED for a in acts), codes_min=codes_min))
+
+
 # порядок важен: товары дают «нулевой остаток» и архив для продаж
 GATHERERS = (("products", _products), ("sales", _sales), ("prices", _prices), ("payouts", _payouts),
              ("bank", _bank), ("cash_gap", _cash_gap), ("uncategorized", _uncategorized),
              ("sync", _sync), ("finance_data", _finance_data), ("reports", _reports), ("discounts", _discounts),
-             ("traffic", _traffic), ("ladder", _ladder))
+             ("traffic", _traffic), ("ladder", _ladder), ("referral", _referral))
 
 
 async def active(db: AsyncSession, user_id: uuid.UUID) -> list[Anomaly]:

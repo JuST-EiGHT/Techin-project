@@ -33,12 +33,16 @@ TYPE_TITLES = {
     det.DEEPLINK_EXPIRING: "Диплинк скоро перестанет работать",
     det.DISCOUNT_REQUEST: "Заявка на скидку",
     det.PROMO_LADDER: "Лесенка акций",
+    det.REFERRAL_REPORT: "Пора загрузить отчёт по заказам",
+    det.REFERRAL_REWARD: "Положен промокод",
+    det.REFERRAL_CODES: "Заканчиваются промокоды",
 }
 UNITS = {
     det.SALES_DROP: "шт./день", det.SALES_GROWTH: "шт./день", det.PRICE_CHANGE: "₽", det.COMMISSION_CHANGE: "%",
     det.LOW_MARGIN: "%", det.LOW_STOCK: "дн.", det.PROMO_AUTO_ADDED: "%", det.PROMO_LOSS: "%", det.PAYOUT_MISSED: "₽",
     det.PAYOUT_DIFF: "₽", det.BANK_MISSING: "₽", det.BANK_DIFF: "₽", det.CASH_GAP: "₽", det.UNCATEGORIZED: "шт.",
     det.EXCESS_STOCK: "дн.", det.ACCRUAL_GAPS: "дн.", det.DISCOUNT_REQUEST: "₽", det.PROMO_LADDER: "₽",
+    det.REFERRAL_REPORT: "дн.", det.REFERRAL_REWARD: "шт.", det.REFERRAL_CODES: "шт.",
 }
 SYNC_WINDOW = "/dashboard?sync=1"  # открывает окно «Синхронизация» (10.2)
 
@@ -296,6 +300,8 @@ def describe(
         return Text(f"Диплинк перестанет работать {when}",
                     f"{where}: ссылка с диплинком работает до {until}, если по ней никто не перейдёт. Откройте её — "
                     "отсчёт 30 дней начнётся заново.", link)
+    if type_ in (det.REFERRAL_REPORT, det.REFERRAL_REWARD, det.REFERRAL_CODES):
+        return _referral(type_, severity, d)
     if type_ == det.DISCOUNT_REQUEST:
         who = f"«{product_name or d.get('name') or d.get('offer_id') or 'товар'}»"
         qty = d.get("quantity")
@@ -322,3 +328,42 @@ def describe(
         return Text(f"{who}: {d.get('title') or 'лесенка акций'}", f"{d.get('reason') or ''}{until}".strip(), link)
 
     return Text(TYPE_TITLES.get(type_, type_), "", None)
+
+
+REFERRAL = "/dashboard/advertising/referral"
+OZON_TRAFFIC_REPORTS = "Продвижение → Внешний трафик → Отчёты"
+
+
+def _referral(type_: str, severity: str, d: dict) -> Text:
+    """Напоминания реферальной программы (шаг 11.10)."""
+    if type_ == det.REFERRAL_REPORT:
+        days = int(d.get("days") or 0)
+        sent = int(d.get("sent") or 0)
+        if d.get("report_end"):
+            last = f"Последний отчёт — по {_day(d['report_end'], True)}, {days} {plural(days, 'день', 'дня', 'дней')} назад."
+        else:
+            last = (f"Отчётов ещё нет, а первая ссылка отправлена {_day(d.get('first_sent'), True)}.")
+        return Text("Пора загрузить отчёт Ozon «по заказам»",
+                    f"{last} Отправлено личных ссылок: {sent}. По свежему отчёту сервис найдёт покупки друзей и "
+                    f"посчитает награды. Скачайте его в кабинете Ozon: {OZON_TRAFFIC_REPORTS}.", f"{REFERRAL}?tab=purchases")
+    if type_ == det.REFERRAL_REWARD:
+        n, bought = int(d.get("available") or 0), int(d.get("bought") or 0)
+        name = d.get("name") or "участник"
+        link = f"{REFERRAL}?reward={d.get('participant_id')}"
+        if not n:
+            return Text(f"Промокод не отправлен: {name}",
+                        "Промокод выдан, но не отмечен отправленным. Скопируйте готовое сообщение, вставьте его в чат "
+                        "Ozon и отметьте отправленным — одной кнопкой.", link)
+        many = f" (можно выдать: {n})" if n > 1 else ""
+        return Text(f"Положен промокод: {name}{many}",
+                    f"Друзья выкупили по ссылке участника {bought} {plural(bought, 'раз', 'раза', 'раз')}. Нажмите "
+                    "«Выдать» — сервис подставит код в готовое сообщение, останется вставить его в чат Ozon.", link)
+    free, waiting = int(d.get("free") or 0), int(d.get("waiting") or 0)
+    ready = "Создайте акцию с промокодами — расчёт уже готов, останется проверить и подтвердить."
+    if severity == det.RED:
+        return Text("Промокодов нет — участники ждут награды",
+                    f"Свободных промокодов нет, а выдать нужно {waiting}. {ready}", f"{REFERRAL}?tab=codes&new=1")
+    if free < waiting:
+        return Text(f"Промокодов не хватит: свободно {free}, нужно {waiting}", ready, f"{REFERRAL}?tab=codes&new=1")
+    return Text(f"Промокоды заканчиваются: свободно {free}",
+                f"Свободных промокодов меньше {int(d.get('min') or 0)}. {ready}", f"{REFERRAL}?tab=codes&new=1")

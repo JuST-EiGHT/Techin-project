@@ -19,6 +19,7 @@ export type AlertSection =
   | 'prices'
   | 'data'
   | 'traffic'
+  | 'referral'
   | 'automation'
 export type AlertStatus = 'active' | 'resolved' | 'all'
 
@@ -70,7 +71,7 @@ export const GROUPS: { value: AlertGroup; label: string; hint: string }[] = [
   { value: 'promo', label: 'Акции', hint: 'Ozon сам добавил товар в акцию или в акции маржа ниже нуля' },
   { value: 'money', label: 'Деньги', hint: 'выплаты Ozon, сверка с банком, кассовый разрыв, операции без статьи' },
   { value: 'data', label: 'Данные', hint: 'синхронизация, пропуски в начислениях, отчёты с ошибкой, продажи без себестоимости' },
-  { value: 'traffic', label: 'Внешний трафик', hint: 'ссылка с диплинком скоро перестанет работать' },
+  { value: 'traffic', label: 'Внешний трафик', hint: 'ссылка с диплинком скоро перестанет работать; реферальная программа' },
 ]
 
 /** Разделы «Уведомлений» в порядке карты сервиса (SITEMAP п. 9); «Автоматизация» — с шагов 9.x. */
@@ -86,6 +87,7 @@ export const SECTIONS: { value: AlertSection; label: string; hint: string; soon?
   { value: 'prices', label: 'Изменения цен', hint: 'цена или комиссия Ozon изменились за 7 дней' },
   { value: 'data', label: 'Синхронизация и отчёты', hint: 'ключ не принят, данные не обновляются, пропуски, отчёты с ошибкой' },
   { value: 'traffic', label: 'Внешний трафик', hint: 'ссылка с диплинком скоро перестанет работать — откройте её' },
+  { value: 'referral', label: 'Реферальная программа', hint: 'пора загрузить отчёт «по заказам», участнику положен промокод, промокоды заканчиваются' },
   { value: 'automation', label: 'Автоматизация', hint: 'появится с автоматическими правилами цен, акций и поставок', soon: true },
 ]
 export const SECTION_LABEL = Object.fromEntries(SECTIONS.map((s) => [s.value, s.label])) as Record<AlertSection, string>

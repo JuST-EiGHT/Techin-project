@@ -71,6 +71,8 @@ SECTIONS: tuple[Section, ...] = (
             (det.SYNC_PROBLEM, det.ACCRUAL_GAPS, det.REPORT_ERROR, det.MISSING_COST)),
     Section("traffic", "Внешний трафик", "Ссылка с диплинком скоро перестанет работать: 30 дней без переходов — "
             "откройте её, и отсчёт начнётся заново.", (det.DEEPLINK_EXPIRING,)),
+    Section("referral", "Реферальная программа", "Пора загрузить отчёт Ozon «по заказам», участнику положен промокод, "
+            "промокоды заканчиваются.", (det.REFERRAL_REPORT, det.REFERRAL_REWARD, det.REFERRAL_CODES)),
     Section("automation", "Автоматизация", "Что сделали автоматические правила цен, акций и поставок и где они "
             "остановились.", (), soon="9.x"),
 )
@@ -108,6 +110,7 @@ def legacy_sections(red: bool = True, yellow: bool = False, auto_promo: bool = T
     out.update(cash=SectionPrefs(telegram=money), payouts=SectionPrefs(telegram=money),
                auto_promo=SectionPrefs(telegram=auto_promo), data=SectionPrefs(telegram=data),
                traffic=SectionPrefs(telegram=True),
+               referral=SectionPrefs(),  # реферальная программа (11.10): напоминания — сразу, любой важности
                discounts=SectionPrefs(),  # раздел шага 4.3a: новые заявки и «скоро истечёт» — сразу, любой важности
                ladder=SectionPrefs(),  # лесенка акций (9.2): пора действовать — сразу, любой важности
                automation=SectionPrefs())

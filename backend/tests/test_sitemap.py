@@ -210,6 +210,11 @@ def anomaly_links() -> tuple[dict[str, str | None], set[str]]:
         # шаг 4.3a: заявка на скидку — сразу на неё
         "discount": (det.DISCOUNT_REQUEST, det.RED, pid, {"task_id": "abc", "end_at": "2026-10-15T12:00:00+00:00"}),
         "ladder": (det.PROMO_LADDER, det.YELLOW, pid, {"kind": "join", "title": "Войти в «Акция» по 772,50 ₽"}),
+        # шаг 11.10: напоминания реферальной программы
+        "referral_report": (det.REFERRAL_REPORT, det.YELLOW, None, {"report_end": "2026-10-01", "sent": 2, "days": 14}),
+        "referral_reward": (det.REFERRAL_REWARD, det.YELLOW, None, {"participant_id": ID, "name": "Анна",
+                                                                    "available": 1, "bought": 1}),
+        "referral_codes": (det.REFERRAL_CODES, det.RED, None, {"free": 0, "waiting": 1, "min": 5}),
     }
     links = {
         name: describe(t, sev, Decimal(100), Decimal(50), Decimal(10), d, pid_, "Подшипник 6001", today).link
@@ -240,6 +245,9 @@ def test_anomaly_links_lead_to_new_pages():
     assert links["accrual_gaps"] == links["report_error"] == "/dashboard/analytics/reports"
     assert links["missing_cost"] == "/dashboard/products/costs?missing=1"
     assert links["deeplink"] == f"/dashboard/advertising/links?tab=history&link={ID}"  # 11.2: прямо к ссылке
+    assert links["referral_report"] == "/dashboard/advertising/referral?tab=purchases"  # 11.10: загрузка отчёта
+    assert links["referral_reward"] == f"/dashboard/advertising/referral?reward={ID}"  # окно награды участника
+    assert links["referral_codes"] == "/dashboard/advertising/referral?tab=codes&new=1"  # сразу расчёт новой акции
     # товар — страница «Статистика товара» (10.14), а не панель
     assert links["low_stock"] == links["sales_product"] == links["low_margin"] == f"/dashboard/products/{ID}"
 

@@ -40,6 +40,7 @@ export type SectionKey =
   | 'prices'
   | 'data'
   | 'traffic'
+  | 'referral'
   | 'automation'
 export type NotifySection = {
   key: SectionKey

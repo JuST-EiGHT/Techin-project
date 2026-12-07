@@ -39,6 +39,7 @@ from app.schemas.traffic import (
     TrafficUploadOut,
 )
 from app.services import audit
+from app.services import referral as referral_svc
 from app.services import traffic as svc
 from app.services import traffic_history as history
 from app.services import traffic_reports as reports_svc
@@ -271,6 +272,8 @@ async def upload_report(file: UploadFile = File(...), user: User = Depends(get_c
         res = await reports_svc.upload(db, user.id, file.filename or "report.xlsx", content)
     except reports_svc.ReportError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    if not res.duplicate:  # напоминание реферальной программы «пора загрузить отчёт» (11.10) — уходит сразу
+        await referral_svc.refresh_alerts(db, user.id)
     r = res.report
     period = f"{r.period_start:%d.%m.%Y} – {r.period_end:%d.%m.%Y}" if r.period_start else ""
     msg = (f"Этот файл уже загружен {reports_svc._utc(r.uploaded_at):%d.%m.%Y} — ничего не изменилось" if res.duplicate
@@ -291,6 +294,7 @@ async def hide_report(report_id: uuid.UUID, user: User = Depends(get_current_sto
         await reports_svc.hide(db, user.id, report_id)
     except reports_svc.NotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден") from exc
+    await referral_svc.refresh_alerts(db, user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -298,6 +302,8 @@ async def hide_report(report_id: uuid.UUID, user: User = Depends(get_current_sto
 async def restore_report(report_id: uuid.UUID, user: User = Depends(get_current_store),
                          db: AsyncSession = Depends(get_db)):
     try:
-        return _report(await reports_svc.restore(db, user.id, report_id))
+        r = await reports_svc.restore(db, user.id, report_id)
     except reports_svc.NotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Отчёт не найден") from exc
+    await referral_svc.refresh_alerts(db, user.id)
+    return _report(r)
