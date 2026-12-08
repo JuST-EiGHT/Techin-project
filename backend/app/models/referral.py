@@ -37,6 +37,13 @@ class ReferralProgram(Base):
     reward_every: Mapped[int | None] = mapped_column(Integer)
     reward_type: Mapped[str | None] = mapped_column(String(8))  # percent | currency
     reward_value: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # тексты сообщений участнику (шаг 11.10): нет — текст по умолчанию (engine/referral_messages)
+    invite_text: Mapped[str | None] = mapped_column(Text)
+    reward_text: Mapped[str | None] = mapped_column(Text)
+    default_channel: Mapped[str | None] = mapped_column(String(16))  # где обычно отправляют — для «Скопировать и отметить»
+    # напоминания: отчёт «по заказам» старше N дней; свободных промокодов меньше N; нет — по умолчанию
+    report_days: Mapped[int | None] = mapped_column(Integer)
+    codes_min: Mapped[int | None] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

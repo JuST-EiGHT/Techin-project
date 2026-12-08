@@ -59,6 +59,9 @@ MISSING_COST = "missing_cost"  # продажи без себестоимост�
 DEEPLINK_EXPIRING = "deeplink_expiring"  # ссылка с диплинком скоро перестанет работать — 30 дней без переходов (11.2)
 DISCOUNT_REQUEST = "discount_request"  # заявка покупателя на скидку ждёт решения; скоро истечёт — красная (4.3a)
 PROMO_LADDER = "promo_ladder"  # лесенка акций: пора войти в ступень, поднять цену или выйти, шаг подъёма (9.2)
+REFERRAL_REPORT = "referral_report"  # реферальная программа: отчёт «по заказам» давно не загружали (11.10)
+REFERRAL_REWARD = "referral_reward"  # участнику положен промокод — выдать и отправить (11.10)
+REFERRAL_CODES = "referral_codes"  # свободные промокоды заканчиваются или их нет, а награды ждут (11.10)
 
 # группа — для фильтров и настроек уведомлений (7.2, 7.3): товары, акции, деньги, данные (10.5)
 GROUPS = {
@@ -70,6 +73,7 @@ GROUPS = {
     DEEPLINK_EXPIRING: "traffic",
     DISCOUNT_REQUEST: "promo",
     PROMO_LADDER: "promo",
+    REFERRAL_REPORT: "traffic", REFERRAL_REWARD: "traffic", REFERRAL_CODES: "traffic",
 }
 TYPES = tuple(GROUPS)
 # финансовые проблемы — «Финансы → Обзор» (10.22): деньги (выплаты, банк, разрыв, операции без статьи) и данные, без
@@ -961,3 +965,67 @@ def deeplink_expiring(items: list[DeeplinkItem]) -> Check:
                      "expires_on": it.expires_on.isoformat(), "days_left": it.days_left},
         ))
     return check
+
+
+# ── реферальная программа (шаг 11.10) ──
+@dataclass(frozen=True)
+class ReferralAwaiting:
+    participant_id: uuid.UUID
+    name: str
+    available: int  # можно выдать промокодов
+    bought: int  # выкупленных покупок друзей
+    unsent: int = 0  # выдано, но не отмечено отправленным
+
+
+@dataclass(frozen=True)
+class ReferralState:
+    """Реферальная программа магазина для напоминаний: продавец сам загружает отчёт и отправляет коды — сервис
+    напоминает, когда пора."""
+
+    today: date
+    sent: int  # участников с отправленной ссылкой
+    first_sent: date | None  # первая отправленная ссылка
+    report_end: date | None  # по какой день последний отчёт «по заказам»; нет отчётов — None
+    report_days: int  # отчёт старше стольких дней — напомнить
+    awaiting: list[ReferralAwaiting]
+    free_codes: int  # свободных промокодов в действующих акциях
+    had_actions: bool  # акции с промокодами уже создавались
+    codes_min: int  # свободных меньше — напомнить (0 — не напоминать)
+
+
+def referral_reminders(s: ReferralState | None) -> list[Check]:
+    """Отчёт «по заказам» — жёлтая, когда последний старше N дней (отчётов нет — с первой отправленной ссылки);
+    положен промокод или выданный не отправлен — жёлтая на участника; промокодов нет, а награды ждут — красная, свободных меньше порога —
+    жёлтая. Участников нет — проверки не относятся к магазину. Сделали — закрывается при следующей проверке."""
+    report, reward, codes = (Check(REFERRAL_REPORT, live=True), Check(REFERRAL_REWARD, live=True),
+                             Check(REFERRAL_CODES, live=True))
+    if s is None:
+        for c in (report, reward, codes):
+            c.off = True
+        return [report, reward, codes]
+    since = s.report_end or s.first_sent
+    if s.sent and since is not None and (s.today - since).days > s.report_days:
+        report.findings.append(Finding(
+            REFERRAL_REPORT, SHOP, YELLOW, metric_after=Decimal((s.today - since).days), threshold=Decimal(s.report_days),
+            details={"report_end": s.report_end.isoformat() if s.report_end else None,
+                     "first_sent": s.first_sent.isoformat() if s.first_sent else None, "sent": s.sent,
+                     "days": (s.today - since).days}))
+    for a in s.awaiting:
+        if a.available > 0 or a.unsent > 0:
+            reward.findings.append(Finding(
+                REFERRAL_REWARD, f"participant:{a.participant_id}", YELLOW, metric_after=Decimal(a.available + a.unsent),
+                details={"participant_id": str(a.participant_id), "name": a.name, "available": a.available,
+                         "unsent": a.unsent, "bought": a.bought}))
+    # «нет совсем» и «мало» — разные пункты: красная при появлении кодов закрывается, а не остаётся красной
+    waiting = sum(a.available for a in s.awaiting if a.available > 0)
+    d = {"free": s.free_codes, "waiting": waiting, "min": s.codes_min}
+    if waiting and s.free_codes == 0:
+        codes.findings.append(Finding(REFERRAL_CODES, "codes:none", RED, metric_after=Decimal(0),
+                                      threshold=Decimal(waiting), details=d))
+    elif waiting and s.free_codes < waiting:
+        codes.findings.append(Finding(REFERRAL_CODES, "codes:low", YELLOW, metric_after=Decimal(s.free_codes),
+                                      threshold=Decimal(waiting), details=d))
+    elif s.had_actions and s.codes_min > 0 and s.free_codes < s.codes_min:
+        codes.findings.append(Finding(REFERRAL_CODES, "codes:low", YELLOW, metric_after=Decimal(s.free_codes),
+                                      threshold=Decimal(s.codes_min), details=d))
+    return [report, reward, codes]

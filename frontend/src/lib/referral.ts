@@ -10,7 +10,20 @@ export type Program = { campaign_name: string; utm_source: string; utm_medium: s
 
 export type RewardRule = { every: number; type: 'percent' | 'currency'; value: string; defaults: boolean }
 
+/** Шаблон сообщения (11.10): текст с подстановками в фигурных скобках. */
+export type MessageTemplate = {
+  text: string
+  default: string
+  is_default: boolean
+  placeholders: { key: string; hint: string; required: boolean; sample: string }[]
+  preview: string
+}
+export type Messages = { invite: MessageTemplate; reward: MessageTemplate; channel: SentChannel }
+export type Reminders = { report_days: number; codes_min: number; defaults: boolean }
+
 export type ReferralSettings = {
+  messages: Messages
+  reminders: Reminders
   reward: RewardRule
   reports: { orders: [string, string] | null; sources: [string, string] | null }
   program: Program
@@ -35,6 +48,7 @@ export type Participant = {
   deleted: boolean
   stats: FriendStats
   rewards: Rewards
+  message: string // готовое сообщение с личной ссылкой (11.10)
 }
 
 /** Покупки друзей (11.8) — по отчётам Ozon «Внешний трафик». */
@@ -49,7 +63,16 @@ export type FriendStats = {
   last_order: string | null
 }
 
-export type IssuedCode = { id: string; code: string; discount: string; valid_until: string; issued_at: string; sent_on: string | null; sent_channel: string | null }
+export type IssuedCode = {
+  id: string
+  code: string
+  discount: string
+  valid_until: string
+  issued_at: string
+  sent_on: string | null
+  sent_channel: string | null
+  message: string // готовое сообщение с промокодом (11.10)
+}
 export type Rewards = { earned: number; issued: number; available: number; codes: IssuedCode[] }
 
 export type ParticipantTab = 'all' | 'new' | 'sent' | 'bought' | 'reward' | 'deleted'
@@ -232,4 +255,33 @@ export const REWARD_WHY = {
   rule: 'Сколько выкупленных покупок друзей нужно для одного промокода. Засчитываются только выкупленные и не возвращённые заказы.',
   action: 'Промокоды выдаёт Ozon в акции «Скидка по промокоду». Скидку оплачиваете вы — поэтому в акцию попадают только товары, у которых со скидкой прибыль не ниже минимальной (Настройки → Прибыльность).',
   budget: 'Ozon остановит акцию, когда скидки по промокодам наберут эту сумму. По умолчанию — каждый код по самой дорогой цене из акции.',
+}
+
+// ---------- 11.10: тексты сообщений и напоминания ----------
+
+export const saveMessages = (body: { invite: string | null; reward: string | null; channel: SentChannel }) =>
+  api.put<ReferralSettings>('/referral/messages', body).then((r) => r.data)
+export const saveReminders = (body: { report_days: number; codes_min: number }) =>
+  api.put<ReferralSettings>('/referral/reminders', body).then((r) => r.data)
+
+const SLOT = /\{([^{}\s]{1,32})\}/g
+
+/** Как сервер (engine/referral_messages.render): нет значения — подстановка и лишние пробелы убираются; между числом и
+ *  «%» / «₽» — неразрывный пробел. */
+export function renderMessage(text: string, values: Record<string, string | null | undefined>): string {
+  const out = text.replace(SLOT, (m, k: string) => (k in values ? values[k] ?? '' : m))
+  return out
+    .split('\n')
+    .map((l) => l.split(/\s+/).filter(Boolean).join(' ').replaceAll(' ,', ',').replaceAll(' .', '.').replace(/(\d) ([%₽])/g, '$1\u00a0$2'))
+    .join('\n')
+    .trim()
+}
+
+/** Зачем (правило 15). */
+export const MESSAGES_WHY = {
+  invite: 'Сервис подставит имя и личную ссылку участника — останется скопировать сообщение одной кнопкой и вставить в чат Ozon.',
+  reward: 'Уходит вместе с выданным промокодом: код, скидка и до какого дня действует подставятся сами.',
+  channel: 'Куда обычно отправляете сообщения: «Скопировать и отметить» запишет этот канал. Другой канал или дату можно отметить вручную.',
+  report: 'Покупки друзей видны только по отчёту Ozon «по заказам» — загружать его приходится вручную. Сервис напомнит, когда последний отчёт устарел.',
+  codes: 'Когда свободных промокодов меньше — напомним создать новую акцию: расчёт будет готов, останется проверить и подтвердить. 0 — не напоминать.',
 }

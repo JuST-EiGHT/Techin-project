@@ -54,9 +54,10 @@ function Switch({ on, onChange, label, testid, disabled }: { on: boolean; onChan
 }
 
 function Channels({ data }: { data: NotifySettings }) {
+  const channels = data.channels.filter((c) => c.key !== 'telegram' || data.bot_configured) // бот выключен — канала нет
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="channels">
-      {data.channels.map((c) => (
+    <div className={`grid grid-cols-1 gap-3 ${channels.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`} data-testid="channels">
+      {channels.map((c) => (
         <div key={c.key} className={`rounded-lg border p-3 ${c.connected ? 'border-ok/40' : 'border-line'}`} data-testid={`channel-${c.key}`}>
           <div className="flex items-baseline gap-2">
             <span className="font-medium">{c.title}</span>
@@ -189,6 +190,7 @@ export default function NotificationsSettingsPage() {
   }
 
   const tgOn = data?.channels.find((c) => c.key === 'telegram')
+  const tgShown = Boolean(data?.bot_configured) // бот выключен на сервере — настроек Telegram не показываем
   const anyDaily = prefs ? Object.values(prefs.sections).some((s) => s.on && s.telegram && s.daily) : false
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -206,7 +208,14 @@ export default function NotificationsSettingsPage() {
       {!data && !error && <p className="text-sm text-muted">Загружаем…</p>}
 
       {data && (
-        <Block title="Каналы" hint="В сервисе уведомления видны всегда. Telegram — чтобы не держать сайт открытым; e-mail появится, когда подключим почту.">
+        <Block
+          title="Каналы"
+          hint={
+            tgShown
+              ? 'В сервисе уведомления видны всегда. Telegram — чтобы не держать сайт открытым; e-mail появится, когда подключим почту.'
+              : 'В сервисе уведомления видны всегда; e-mail появится, когда подключим почту.'
+          }
+        >
           <Channels data={data} />
         </Block>
       )}
@@ -219,7 +228,8 @@ export default function NotificationsSettingsPage() {
             title="Разделы и пороги"
             hint={
               <>
-                Выключенный раздел не тревожит: его нет в колокольчике, «Требует внимания» и Telegram, а на странице «Уведомления» он виден с пометкой. Пороги —
+                Выключенный раздел не тревожит: его нет в колокольчике{tgShown ? ', «Требует внимания» и Telegram' : ' и «Требует внимания»'}, а на странице
+                «Уведомления» он виден с пометкой. Пороги —
                 для текущего магазина; раньше они были в «Настройках», значения те же.
               </>
             }
@@ -247,7 +257,7 @@ export default function NotificationsSettingsPage() {
                       </div>
                       <Switch on={sp.on} onChange={(v) => setSection(x.key, { on: v })} label={`Уведомлять: ${x.title}`} testid={`section-on-${x.key}`} />
                     </div>
-                    {sp.on && (
+                    {sp.on && tgShown && (
                       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
                         <label className="flex cursor-pointer items-center gap-2" title={tgOn?.connected ? undefined : 'Telegram не подключён — настройка сработает, когда подключите'}>
                           <input type="checkbox" checked={sp.telegram} onChange={(e) => setSection(x.key, { telegram: e.target.checked })} className="accent-accent" data-testid={`section-tg-${x.key}`} />
@@ -321,6 +331,7 @@ export default function NotificationsSettingsPage() {
             )}
           </Block>
 
+          {tgShown && (
           <Block title="Сводка и тихие часы" hint="Разделы «сводкой раз в день» приходят одним сообщением в выбранное время. В тихие часы сообщения не приходят — соберём их и пришлём после. Тестовое сообщение приходит всегда.">
             <div className="flex flex-wrap items-end gap-3 text-sm">
               <label className="block">
@@ -366,6 +377,7 @@ export default function NotificationsSettingsPage() {
               </select>
             </label>
           </Block>
+          )}
 
           <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center gap-3 bg-bg/90 px-1 py-3 backdrop-blur">
             <button type="submit" disabled={busy} className="rounded-lg bg-accent px-4 py-1.5 text-sm font-medium text-on-accent hover:opacity-90 disabled:opacity-60" data-testid="prefs-save">

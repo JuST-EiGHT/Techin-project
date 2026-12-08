@@ -1,6 +1,7 @@
 """«Продвижение → Реферальная программа». 11.8 — покупки друзей по отчётам Ozon «Внешний трафик» (GET /purchases),
 11.9 — награды промокодами: правило, акция «Скидка по промокоду» в Ozon (предпросмотр → подтверждение → журнал), коды,
-выдача участнику. Шаг 11.7: тем, кто оставил отзыв, — личная ссылка с UTM-метками и кодом
+выдача участнику. 11.10 — тексты сообщений (PUT /messages) и напоминания (PUT /reminders); после действий напоминания
+обновляются сразу. Шаг 11.7: тем, кто оставил отзыв, — личная ссылка с UTM-метками и кодом
 участника; продавец отправляет её сам и отмечает «Отправлено». Покупки друзей — 11.8, награды промокодами — 11.9."""
 import uuid
 from datetime import date
@@ -12,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.files import attachment
 from app.db.session import get_db
 from app.engine import referral as eng
+from app.engine import referral_messages as msg
 from app.engine import traffic_links as tl
 from app.models.user import User
 from app.schemas.referral import (
@@ -21,6 +23,7 @@ from app.schemas.referral import (
     ActionRow,
     ApplyIn,
     IssuedCode,
+    MessagesUpdate,
     Participant,
     ParticipantCreate,
     ParticipantEvent,
@@ -30,6 +33,7 @@ from app.schemas.referral import (
     Purchase,
     PurchaseList,
     ReferralSettings,
+    RemindersUpdate,
     RewardRule,
     RewardSentIn,
     RuleUpdate,
@@ -42,7 +46,7 @@ from app.services.sync.finance import today_msk
 
 router = APIRouter(prefix="/referral", tags=["referral"])
 
-Tab = Literal["all", "new", "sent", "deleted"]
+Tab = Literal["all", "new", "sent", "bought", "reward", "deleted"]
 ERRORS = (eng.ReferralError, tl.LinkError)
 
 
@@ -69,6 +73,28 @@ async def put_settings(data: ProgramUpdate, user: User = Depends(get_current_sto
         raise _bad(exc) from exc
 
 
+@router.put("/messages", response_model=ReferralSettings)
+async def put_messages(data: MessagesUpdate, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """Тексты сообщений участнику — приглашение с личной ссылкой и награда с промокодом (шаг 11.10). Пустой текст —
+    снова текст по умолчанию; уже отправленные сообщения не меняются."""
+    try:
+        return await svc.save_messages(db, user.id, data)
+    except msg.MessageError as exc:
+        raise _bad(exc) from exc
+
+
+@router.put("/reminders", response_model=ReferralSettings)
+async def put_reminders(data: RemindersUpdate, user: User = Depends(get_current_store),
+                        db: AsyncSession = Depends(get_db)):
+    """Когда напоминать: отчёт «по заказам» старше N дней, свободных промокодов меньше N (0 — не напоминать)."""
+    try:
+        res = await svc.save_reminders(db, user.id, data)
+    except msg.MessageError as exc:
+        raise _bad(exc) from exc
+    await svc.refresh_alerts(db, user.id)
+    return res
+
+
 async def _list(db, user, tab, search, date_from, date_to, channel, product_id) -> ParticipantList:
     if date_from and date_to and date_from > date_to:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Период: дата начала позже даты окончания")
@@ -78,7 +104,8 @@ async def _list(db, user, tab, search, date_from, date_to, channel, product_id) 
 
 @router.get("/participants", response_model=ParticipantList)
 async def list_participants(
-    tab: Tab = Query("all", description="all · new — ссылка не отправлена · sent — отправлена · deleted — убраны"),
+    tab: Tab = Query("all", description="all · new — ссылка не отправлена · sent — отправлена · bought — друзья купили · "
+                     "reward — ждут награды · deleted — убраны"),
     search: str | None = Query(None, max_length=200, description="Имя, код, артикул, название, заметка"),
     date_from: date | None = Query(None, description="Добавлен с"),
     date_to: date | None = Query(None),
@@ -133,20 +160,24 @@ async def mark_sent(participant_id: uuid.UUID, data: SentIn, user: User = Depend
                     db: AsyncSession = Depends(get_db)):
     """Отметить, что ссылку отправили: где и когда."""
     try:
-        return await svc.mark_sent(db, user.id, participant_id, data)
+        res = await svc.mark_sent(db, user.id, participant_id, data)
     except svc.NotFound as exc:
         raise _gone() from exc
     except ERRORS as exc:
         raise _bad(exc) from exc
+    await svc.refresh_alerts(db, user.id)
+    return res
 
 
 @router.post("/participants/{participant_id}/unsent", response_model=Participant)
 async def unmark_sent(participant_id: uuid.UUID, user: User = Depends(get_current_store),
                       db: AsyncSession = Depends(get_db)):
     try:
-        return await svc.unmark_sent(db, user.id, participant_id)
+        res = await svc.unmark_sent(db, user.id, participant_id)
     except svc.NotFound as exc:
         raise _gone() from exc
+    await svc.refresh_alerts(db, user.id)
+    return res
 
 
 @router.delete("/participants/{participant_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -156,6 +187,7 @@ async def delete_participant(participant_id: uuid.UUID, user: User = Depends(get
         await svc.delete(db, user.id, participant_id)
     except svc.NotFound as exc:
         raise _gone() from exc
+    await svc.refresh_alerts(db, user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -163,9 +195,11 @@ async def delete_participant(participant_id: uuid.UUID, user: User = Depends(get
 async def restore_participant(participant_id: uuid.UUID, user: User = Depends(get_current_store),
                               db: AsyncSession = Depends(get_db)):
     try:
-        return await svc.restore(db, user.id, participant_id)
+        res = await svc.restore(db, user.id, participant_id)
     except svc.NotFound as exc:
         raise _gone() from exc
+    await svc.refresh_alerts(db, user.id)
+    return res
 
 
 @router.get("/participants/{participant_id}/events", response_model=list[ParticipantEvent])
@@ -271,6 +305,7 @@ async def action_apply(preview_id: uuid.UUID, data: ApplyIn, request: Request, u
         a = await referral_rewards.apply(db, user.id, preview_id, confirmed=data.confirmed, request=request)
     except referral_rewards.RewardError as exc:
         raise _reward_bad(exc) from exc
+    await svc.refresh_alerts(db, user.id)
     return next(r for r in await referral_rewards.actions(db, user.id) if r["id"] == a.id)
 
 
@@ -288,20 +323,25 @@ async def load_codes(action_id: uuid.UUID, user: User = Depends(get_current_stor
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Акция не найдена") from exc
     except referral_rewards.RewardError as exc:
         raise _reward_bad(exc) from exc
+    await svc.refresh_alerts(db, user.id)
     return next(r for r in await referral_rewards.actions(db, user.id) if r["id"] == action_id)
 
 
 @router.post("/participants/{participant_id}/reward", response_model=IssuedCode)
 async def issue_reward(participant_id: uuid.UUID, user: User = Depends(get_current_store),
                        db: AsyncSession = Depends(get_db)):
-    """Выдать участнику промокод — если положен по правилу за выкупленные покупки друзей."""
+    """Выдать участнику промокод — если положен по правилу за выкупленные покупки друзей. В ответе — и готовое
+    сообщение с кодом (шаг 11.10)."""
     try:
         p = await svc.get(db, user.id, participant_id)
-        return await referral_rewards.issue(db, user.id, participant_id, p.rewards.earned)
+        code = await referral_rewards.issue(db, user.id, participant_id, p.rewards.earned)
     except (svc.NotFound, referral_rewards.NotFound) as exc:
         raise _gone() from exc
     except referral_rewards.RewardError as exc:
         raise _reward_bad(exc) from exc
+    await svc.refresh_alerts(db, user.id)
+    p = await svc.get(db, user.id, participant_id)
+    return next((c for c in p.rewards.codes if c.id == code["id"]), IssuedCode(**code))
 
 
 @router.post("/rewards/{reward_id}/sent", status_code=status.HTTP_204_NO_CONTENT)
@@ -313,5 +353,6 @@ async def reward_sent(reward_id: uuid.UUID, data: RewardSentIn, user: User = Dep
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Промокод не найден") from exc
     except referral_rewards.RewardError as exc:
         raise _reward_bad(exc) from exc
+    await svc.refresh_alerts(db, user.id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

@@ -9,7 +9,7 @@ Severity = Literal["yellow", "red"]
 Group = Literal["sales", "price", "margin", "stock", "promo", "money", "data", "traffic"]
 # разделы уведомлений по карте сервиса (10.25, engine/notifications.SECTIONS)
 Section = Literal["sales", "margin", "stock", "cash", "payouts", "auto_promo", "discounts", "ladder", "prices", "data",
-                  "traffic", "automation"]
+                  "traffic", "referral", "automation"]
 
 
 class AnomalyProduct(BaseModel):

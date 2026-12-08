@@ -1,5 +1,7 @@
 """Реферальная программа (шаг 11.7): настройки программы магазина, участники и их личные ссылки, отметка «отправлено».
-Ссылка участника — запись истории ссылок 11.2 (видна и в «Созданных ссылках»), код — в utm_content."""
+Ссылка участника — запись истории ссылок 11.2 (видна и в «Созданных ссылках»), код — в utm_content. Шаг 11.10 — готовые
+тексты сообщений по шаблонам магазина (`message` у участника и у выданного промокода) и настройки напоминаний."""
+import logging
 import uuid
 from datetime import UTC, date, datetime
 
@@ -7,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import referral as eng
+from app.engine import referral_messages as msg
 from app.engine import referral_rewards as rw
 from app.engine import traffic_links as tl
 from app.integrations.xlsx import traffic as traffic_parser
@@ -16,15 +19,21 @@ from app.models.traffic import TrafficLink
 from app.schemas.referral import (
     FriendStats,
     IssuedCode,
+    Messages,
+    MessagesUpdate,
+    MessageTemplate,
     Participant,
     ParticipantCounts,
     ParticipantCreate,
     ParticipantEvent,
     ParticipantList,
     ParticipantUpdate,
+    PlaceholderOut,
     ProgramOut,
     ProgramUpdate,
     ReferralSettings,
+    Reminders,
+    RemindersUpdate,
     ReportCoverage,
     RewardRule,
     Rewards,
@@ -41,6 +50,8 @@ from app.services import (
 from app.services import traffic as traffic_svc
 from app.services.sync.finance import today_msk
 from app.services.xlsx_export import Col, table_xlsx
+
+log = logging.getLogger(__name__)
 
 TABS = ("all", "new", "sent", "bought", "reward", "deleted")
 EVENT_TITLES = {
@@ -71,6 +82,36 @@ def _program(row: ReferralProgram | None) -> eng.Program:
     return eng.Program(row.campaign_name, row.utm_source, row.utm_medium, row.store_url)
 
 
+def _template(kind: str, saved: str | None) -> MessageTemplate:
+    text = msg.template(kind, saved)
+    return MessageTemplate(
+        text=text, default=msg.DEFAULTS[kind], is_default=saved is None,
+        placeholders=[PlaceholderOut(key=p.key, hint=p.hint, required=p.key == msg.REQUIRED[kind], sample=p.sample)
+                      for p in msg.PLACEHOLDERS[kind]],
+        preview=msg.preview(kind, text))
+
+
+def channel_of(row: ReferralProgram | None) -> str:
+    return (row.default_channel if row and row.default_channel in eng.SENT_CHANNELS else None) or msg.DEFAULT_CHANNEL
+
+
+def reminders_of(row: ReferralProgram | None) -> tuple[int, int]:
+    """Напоминания (11.10): отчёт старше N дней, свободных промокодов меньше N — из настроек или по умолчанию."""
+    days = row.report_days if row and row.report_days is not None else msg.REPORT_DAYS
+    codes = row.codes_min if row and row.codes_min is not None else msg.CODES_MIN
+    return days, codes
+
+
+async def _row(db: AsyncSession, store_id: uuid.UUID) -> ReferralProgram:
+    """Строка настроек программы — есть или новая с метками по умолчанию."""
+    row = await db.get(ReferralProgram, store_id)
+    if row is None:
+        p = eng.Program()
+        row = ReferralProgram(user_id=store_id, campaign_name=p.campaign_name, utm_source=p.utm_source,
+                              utm_medium=p.utm_medium, store_url=p.store_url)
+    return row
+
+
 async def settings(db: AsyncSession, store_id: uuid.UUID) -> ReferralSettings:
     row = await db.get(ReferralProgram, store_id)
     p = _program(row)
@@ -84,7 +125,51 @@ async def settings(db: AsyncSession, store_id: uuid.UUID) -> ReferralSettings:
                           defaults=row is None or row.reward_every is None),
         reports=ReportCoverage(orders=await traffic_reports.coverage(db, store_id, traffic_parser.ORDERS),
                                sources=await traffic_reports.coverage(db, store_id, traffic_parser.SOURCES)),
+        messages=Messages(invite=_template(msg.INVITE, row.invite_text if row else None),
+                          reward=_template(msg.REWARD, row.reward_text if row else None), channel=channel_of(row)),
+        reminders=_reminders(row),
     )
+
+
+def _reminders(row: ReferralProgram | None) -> Reminders:
+    days, codes = reminders_of(row)
+    return Reminders(report_days=days, codes_min=codes,
+                     defaults=row is None or (row.report_days is None and row.codes_min is None))
+
+
+async def save_messages(db: AsyncSession, store_id: uuid.UUID, data: MessagesUpdate) -> ReferralSettings:
+    """Тексты сообщений: пустой или как по умолчанию — снова текст по умолчанию. Уже отправленное не меняется."""
+    invite = msg.check(msg.INVITE, data.invite)
+    reward = msg.check(msg.REWARD, data.reward)
+    row = await _row(db, store_id)
+    row.invite_text, row.reward_text, row.default_channel = invite, reward, data.channel
+    db.add(row)
+    await db.commit()
+    return await settings(db, store_id)
+
+
+async def save_reminders(db: AsyncSession, store_id: uuid.UUID, data: RemindersUpdate) -> ReferralSettings:
+    days, codes = msg.check_reminders(data.report_days, data.codes_min)
+    row = await _row(db, store_id)
+    row.report_days, row.codes_min = days, codes
+    db.add(row)
+    await db.commit()
+    return await settings(db, store_id)
+
+
+async def refresh_alerts(db: AsyncSession, store_id: uuid.UUID) -> None:
+    """Напоминания программы (11.10) обновляются сразу после действия — загрузили отчёт, выдали или отправили код —
+    а не через час по расписанию. Новые — сразу в очередь Telegram (уйдут с ближайшей отправкой, раз в 5 минут: ответ
+    сайта не ждёт Telegram); часовая проверка их уже не считает новыми. Сбой — не мешает действию."""
+    from app.services.anomalies import detect
+    from app.services.notifier import queue
+
+    try:
+        found = await detect(db, store_id, only=("referral",))
+        await queue(db, store_id, found["new_ids"])
+    except Exception:  # действие уже выполнено — напоминания обновятся по расписанию
+        await db.rollback()
+        log.exception("Реферальная программа: напоминания после действия не обновлены")
 
 
 async def save_settings(db: AsyncSession, store_id: uuid.UUID, data: ProgramUpdate) -> ReferralSettings:
@@ -165,7 +250,10 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
     products = {x.id: x for x in (await db.scalars(select(Product).where(Product.id.in_(pids)))).all()} if pids else {}
     stats = await referral_orders.purchases(db, store_id)
     issued = await referral_rewards.issued_by_participant(db, store_id)
-    rule = referral_rewards.rule_of(await db.get(ReferralProgram, store_id))
+    program = await db.get(ReferralProgram, store_id)
+    rule = referral_rewards.rule_of(program)
+    invite_text = msg.template(msg.INVITE, program.invite_text if program else None)
+    reward_text = msg.template(msg.REWARD, program.reward_text if program else None)
     out = []
     for p in parts:
         evs = events.get(p.id, [])
@@ -175,10 +263,18 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
         st = stats.get(p.id) or referral_orders.Stats()
         codes = issued.get(p.id, [])
         earned = rw.earned(st.bought, rule.every)
+        product_name = prod.name if prod else None
+        url = link.url if link else ""
+        invite = msg.render(invite_text, {
+            "имя": p.name, "товар": product_name, "ссылка": url,
+            "скидка": referral_rewards.discount_text(rule.type, rule.value), "за_сколько": msg.how_many(rule.every)})
+        for c in codes:
+            c["message"] = msg.render(reward_text, {"имя": p.name, "промокод": c["code"], "скидка": c["discount"],
+                                                    "до": msg.day_text(c["valid_until"]), "товар": product_name})
         out.append(Participant(
             id=p.id, code=p.code, name=p.name,
             product=ProductRef(id=prod.id, offer_id=prod.offer_id, name=prod.name, sku=prod.ozon_sku) if prod else None,
-            review_date=p.review_date, note=p.note, target=p.target, link_id=p.link_id, url=link.url if link else "",
+            review_date=p.review_date, note=p.note, target=p.target, link_id=p.link_id, url=url,
             status="sent" if is_sent else "new",
             sent=Sent(channel=last.channel, channel_title=eng.SENT_CHANNELS.get(last.channel, last.channel),
                       sent_on=last.sent_on, note=last.note, marked_at=_utc(last.created_at)) if last else None,
@@ -188,6 +284,7 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
                               last_order=st.last_order),
             rewards=Rewards(earned=earned, issued=len(codes), available=max(earned - len(codes), 0),
                             codes=[IssuedCode(**c) for c in codes]),
+            message=invite,
         ))
     return out
 

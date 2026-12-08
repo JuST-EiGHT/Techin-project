@@ -4,12 +4,15 @@
 // ссылка с UTM-метками и кодом участника. Отзывы через API без подписки не видны, а первым при FBO в чате Ozon не
 // написать — участника добавляет продавец, ссылку отправляет сам и отмечает «Отправлено». Вкладки «Покупки друзей» (11.8)
 // и «Промокоды» (11.9) — components/referral-rewards.tsx; здесь — у участника «Друзья» и «Награда» с выдачей промокода.
+// 11.10: готовое сообщение по шаблону и «Скопировать и отметить» (components/referral-messages.tsx); из уведомлений —
+// ?reward=<участник> открывает выдачу промокода, ?tab=codes&new=1 — сразу расчёт новой акции.
 import { Check, FileSpreadsheet, History, Pencil, Plus, QrCode, RotateCcw, Send, Ticket, Trash2, Users, X } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { CopyText } from '@/components/copy'
+import { CopyAndMark, MessageBox, MessagesPanel } from '@/components/referral-messages'
 import { CodesTab, PurchasesTab, RewardModal } from '@/components/referral-rewards'
 import { DateRangePicker, FilterButton, FilterField, SearchBox, lastDays, selectClass } from '@/components/filters'
 import { Modal, input } from '@/components/planning/ui'
@@ -189,7 +192,7 @@ function ProductSelect({ value, onChange }: { value: ProductOption | null; onCha
   )
 }
 
-function AddModal({ settings, onClose, onDone }: { settings: ReferralSettings; onClose: () => void; onDone: (p: Participant, again: boolean) => void }) {
+function AddModal({ settings, onClose, onDone }: { settings: ReferralSettings; onClose: () => void; onDone: (p: Participant, again: boolean, sent?: boolean) => void }) {
   const [product, setProduct] = useState<ProductOption | null>(null)
   const [name, setName] = useState('')
   const [reviewDate, setReviewDate] = useState('')
@@ -198,6 +201,7 @@ function AddModal({ settings, onClose, onDone }: { settings: ReferralSettings; o
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [made, setMade] = useState<Participant | null>(null)
+  const [markError, setMarkError] = useState<string | null>(null)
   const noStore = !settings.program.store_url
 
   async function save(e: React.FormEvent) {
@@ -218,19 +222,37 @@ function AddModal({ settings, onClose, onDone }: { settings: ReferralSettings; o
       <Modal title="Ссылка готова" onClose={() => onDone(made, false)}>
         <div className="space-y-4" data-testid="ref-made">
           <p className="text-sm">
-            Личная ссылка для <span className="font-medium">{made.name}</span> · код <span className="font-mono">{made.code}</span>. Скопируйте её и отправьте человеку, потом
-            отметьте «Отправлено».
+            Личная ссылка для <span className="font-medium">{made.name}</span> · код <span className="font-mono">{made.code}</span>. Сообщение со ссылкой уже готово:
+            скопируйте его, вставьте в чат Ozon — отметка «Отправлено» поставится сама.
           </p>
-          <div className="rounded-lg border border-line bg-soft/60 p-3">
+          <MessageBox text={made.message} testid="ref-made-message" />
+          <div className="rounded-lg border border-line p-3">
             <CopyText value={made.url} label="Скопировать ссылку" testid="ref-made-url">
               <span className="break-all font-mono text-xs">{made.url}</span>
             </CopyText>
           </div>
+          {markError && (
+            <p className="text-sm text-bad" role="alert">
+              {markError}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button variant="primary" onClick={() => onDone(made, false)} data-testid="ref-made-done">
-              Готово
+            <CopyAndMark
+              text={made.message}
+              size="md"
+              variant="primary"
+              testid="ref-made-copy"
+              onMark={() =>
+                markSent(made.id, { channel: settings.messages.channel, sent_on: null, note: null }).then(
+                  () => onDone(made, false, true),
+                  (err) => setMarkError(errorMessage(err)),
+                )
+              }
+            />
+            <Button onClick={() => onDone(made, false)} data-testid="ref-made-done">
+              Готово, отправлю позже
             </Button>
-            <Button onClick={() => onDone(made, true)} data-testid="ref-made-again">
+            <Button variant="ghost" onClick={() => onDone(made, true)} data-testid="ref-made-again">
               <Plus className="h-4 w-4" aria-hidden /> Добавить ещё
             </Button>
           </div>
@@ -290,7 +312,7 @@ function AddModal({ settings, onClose, onDone }: { settings: ReferralSettings; o
 // ---------- отметка «отправлено», правка ----------
 
 function SentModal({ row, settings, onClose, onDone }: { row: Participant; settings: ReferralSettings; onClose: () => void; onDone: () => void }) {
-  const [channel, setChannel] = useState<SentChannel>('ozon_chat')
+  const [channel, setChannel] = useState<SentChannel>(settings.messages.channel)
   const [day, setDay] = useState(todayMsk())
   const [note, setNote] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -388,6 +410,7 @@ function EditModal({ row, onClose, onDone }: { row: Participant; onClose: () => 
           </CopyText>
           <p className="mt-1 text-muted">Код {row.code} · ссылка не меняется — её уже могли отправить</p>
         </div>
+        <MessageBox text={row.message} testid="ref-edit-message" />
         <Field label="Имя из отзыва" htmlFor="ref-edit-name" required>
           <input id="ref-edit-name" value={name} onChange={(e) => setName(e.target.value)} className={input} autoComplete="off" data-testid="ref-edit-name" />
         </Field>
@@ -448,6 +471,8 @@ export function ReferralPage() {
   const router = useRouter()
   const pathname = usePathname()
   const focus = params.get('participant')
+  const rewardFor = params.get('reward') // из уведомления «Положен промокод» (11.10)
+  const autoNew = params.get('new') === '1' // из уведомления «Промокоды заканчиваются» — сразу расчёт акции
   const tabParam = params.get('tab')
   const section: Section = SECTIONS.includes(tabParam as Section) ? (tabParam as Section) : 'participants'
   const openSection = (v: Section) => router.replace(v === 'participants' ? pathname : `${pathname}?tab=${v}`, { scroll: false })
@@ -497,6 +522,13 @@ export function ReferralPage() {
     // только при первом появлении данных
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus, data === null])
+  useEffect(() => {
+    if (!rewardFor || !data) return
+    const row = data.items.find((r) => r.id === rewardFor)
+    if (row) setRewarding(row)
+    else setNote('Участник не найден в списке — возможно, его убрали из программы')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rewardFor, data === null])
 
   const by = useMemo(
     () => ({
@@ -515,7 +547,10 @@ export function ReferralPage() {
       () => (setNote(done), load()),
       (err) => setNote(errorMessage(err)),
     )
-  const closeFocus = () => focus && router.replace(pathname, { scroll: false })
+  const closeFocus = () => (focus || rewardFor) && router.replace(pathname, { scroll: false })
+  const channelTitle = settings ? settings.channels[settings.messages.channel] : ''
+  const copyMark = (r: Participant) =>
+    act(markSent(r.id, { channel: settings?.messages.channel ?? 'ozon_chat', sent_on: null, note: null }), `Сообщение для ${r.name} скопировано — вставьте его в чат. Ссылка отмечена отправленной (${channelTitle})`)
 
   const header = (
     <PageHeader
@@ -526,8 +561,8 @@ export function ReferralPage() {
         settings?.utm_prefix && (
           <>
             <HelpTip label="Как это работает">
-              1. Добавьте того, кто оставил отзыв, — сервис создаст его личную ссылку (код участника — в метке utm_content). 2. Скопируйте
-              ссылку и отправьте человеку, отметьте «Отправлено». 3. Загрузите отчёт Ozon «по заказам» — сервис найдёт покупки друзей по коду
+              1. Добавьте того, кто оставил отзыв, — сервис создаст его личную ссылку (код участника — в метке utm_content). 2. «Скопировать
+              и отметить» — готовое сообщение со ссылкой в буфере, вставьте его в чат Ozon. 3. Загрузите отчёт Ozon «по заказам» — сервис найдёт покупки друзей по коду
               и засчитает только выкупленные. 4. За покупки друзей — промокод из акции Ozon «Скидка по промокоду»: в неё входят только товары,
               у которых со скидкой прибыль не ниже минимальной.
             </HelpTip>
@@ -585,7 +620,11 @@ export function ReferralPage() {
       <div className="space-y-5">
         {header}
         {sectionTabs}
-        {section === 'purchases' ? <PurchasesTab settings={settings} onReports={() => (loadSettings(), load())} /> : <CodesTab settings={settings} onChange={() => (loadSettings(), load())} />}
+        {section === 'purchases' ? (
+          <PurchasesTab settings={settings} onReports={() => (loadSettings(), load())} />
+        ) : (
+          <CodesTab settings={settings} onChange={() => (loadSettings(), load())} autoNew={autoNew} onAutoDone={() => router.replace(`${pathname}?tab=codes`, { scroll: false })} />
+        )}
       </div>
     )
   return (
@@ -593,6 +632,7 @@ export function ReferralPage() {
       {header}
       {sectionTabs}
       <ProgramPanel settings={settings} onSaved={setSettings} />
+      <MessagesPanel settings={settings} onSaved={(s) => (setSettings(s), load())} />
       <QuickTabs value={tab} onChange={setTab} items={TABS(data?.counts)} testid="referral-tabs" itemTestid={(v) => `referral-tab-${v}`} label="Участники" />
       <Panel flush testid="referral-panel">
         <div className="flex flex-wrap items-center gap-2 px-5 pb-3 pt-4">
@@ -745,6 +785,10 @@ export function ReferralPage() {
                         <button type="button" onClick={() => setRewarding(r)} className={buttonClass('primary', 'sm')} data-testid="referral-reward-issue">
                           <Ticket className="h-3.5 w-3.5" aria-hidden /> Выдать {r.rewards.available > 1 ? `(${r.rewards.available})` : ''}
                         </button>
+                      ) : r.rewards.codes.some((c) => !c.sent_on) && !r.deleted ? (
+                        <button type="button" onClick={() => setRewarding(r)} className={buttonClass('secondary', 'sm')} data-testid="referral-reward-send">
+                          <Send className="h-3.5 w-3.5" aria-hidden /> Отправить код
+                        </button>
                       ) : r.rewards.issued ? (
                         <span className="text-sm">
                           выдано {r.rewards.issued}
@@ -772,9 +816,12 @@ export function ReferralPage() {
                               Снять отметку
                             </button>
                           ) : (
-                            <button type="button" onClick={() => setSending(r)} className={`${buttonClass('secondary', 'sm')} mr-1`} data-testid="referral-sent">
-                              <Send className="h-3.5 w-3.5" aria-hidden /> Отправлено
-                            </button>
+                            <>
+                              <span className="mr-1 inline-flex">
+                                <CopyAndMark text={r.message} onMark={() => copyMark(r)} testid="referral-copy-mark" />
+                              </span>
+                              <IconAction label="Отметить отправленной: другой канал или дата" onClick={() => setSending(r)} icon={Send} testid="referral-sent" />
+                            </>
                           )}
                           <IconAction label="QR-код" onClick={() => setQr(r.url)} icon={QrCode} />
                           <IconAction label="Изменить" onClick={() => setEditing(r)} icon={Pencil} testid="referral-edit" />
@@ -800,9 +847,9 @@ export function ReferralPage() {
         <AddModal
           settings={settings}
           onClose={() => setAdding(false)}
-          onDone={(p, again) => {
+          onDone={(p, again, sent) => {
             setAdding(false)
-            setNote(`${p.name} добавлен — ссылка создана`)
+            setNote(sent ? `${p.name} добавлен — сообщение скопировано, ссылка отмечена отправленной (${channelTitle})` : `${p.name} добавлен — ссылка создана`)
             load()
             if (again) setTimeout(() => setAdding(true), 0)
           }}
@@ -837,9 +884,10 @@ export function ReferralPage() {
         <RewardModal
           row={rewarding}
           settings={settings}
-          onClose={() => setRewarding(null)}
+          onClose={() => (setRewarding(null), closeFocus())}
           onDone={(m) => {
             setRewarding(null)
+            closeFocus()
             setNote(m)
             load()
           }}

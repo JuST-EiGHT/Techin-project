@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { CopyText } from '@/components/copy'
+import { CopyAndMark, MessageBox } from '@/components/referral-messages'
 import { selectClass } from '@/components/filters'
 import { Modal, input } from '@/components/planning/ui'
 import { SortTh, useSort } from '@/components/table'
@@ -388,7 +389,7 @@ function ProductsTable({ items, blocked }: { items: ActionPreview['products']; b
   )
 }
 
-function ActionForm({ settings, onCreated }: { settings: ReferralSettings; onCreated: (a: ActionRow) => void }) {
+function ActionForm({ settings, onCreated, auto, onAutoDone }: { settings: ReferralSettings; onCreated: (a: ActionRow) => void; auto?: boolean; onAutoDone?: () => void }) {
   const r = settings.reward
   const today = todayMsk()
   const [type, setType] = useState<'percent' | 'currency'>(r.type)
@@ -403,9 +404,21 @@ function ActionForm({ settings, onCreated }: { settings: ReferralSettings; onCre
   const [busy, setBusy] = useState(false)
   const [agree, setAgree] = useState(false)
   const [showBlocked, setShowBlocked] = useState(false)
+  const box = useRef<HTMLDivElement>(null)
+
+  // из уведомления «Промокоды заканчиваются» (11.10): расчёт — сразу, создать — только по подтверждению
+  useEffect(() => {
+    if (!auto) return
+    box.current?.scrollIntoView({ block: 'start' })
+    void run().finally(() => onAutoDone?.())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto])
 
   async function calc(e: React.FormEvent) {
     e.preventDefault()
+    await run()
+  }
+  async function run() {
     setError(null)
     setBusy(true)
     setAgree(false)
@@ -439,6 +452,7 @@ function ActionForm({ settings, onCreated }: { settings: ReferralSettings; onCre
   }
 
   return (
+    <div ref={box} className="scroll-mt-24">
     <Panel title="Новая акция с промокодами" description={REWARD_WHY.action} testid="referral-action-form">
       <form onSubmit={calc} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -518,6 +532,7 @@ function ActionForm({ settings, onCreated }: { settings: ReferralSettings; onCre
         </div>
       )}
     </Panel>
+    </div>
   )
 }
 
@@ -570,7 +585,7 @@ function Actions({ version, onChange }: { version: number; onChange: () => void 
   )
 }
 
-export function CodesTab({ settings, onChange }: { settings: ReferralSettings; onChange: () => void }) {
+export function CodesTab({ settings, onChange, autoNew, onAutoDone }: { settings: ReferralSettings; onChange: () => void; autoNew?: boolean; onAutoDone?: () => void }) {
   const [version, setVersion] = useState(0)
   const [note, setNote] = useState<string | null>(null)
   return (
@@ -584,6 +599,8 @@ export function CodesTab({ settings, onChange }: { settings: ReferralSettings; o
       <Actions version={version} onChange={() => setVersion((v) => v + 1)} />
       <ActionForm
         settings={settings}
+        auto={autoNew}
+        onAutoDone={onAutoDone}
         onCreated={(a) => {
           setNote(
             a.status === 'applied'
@@ -600,9 +617,11 @@ export function CodesTab({ settings, onChange }: { settings: ReferralSettings; o
 // ---------- выдача участнику ----------
 
 export function RewardModal({ row, settings, onClose, onDone }: { row: Participant; settings: ReferralSettings; onClose: () => void; onDone: (m: string) => void }) {
-  const [code, setCode] = useState<IssuedCode | null>(null)
+  // выданный, но не отправленный код — сначала он: второй выдавать не нужно (11.10)
+  const pending = row.rewards.codes.find((c) => !c.sent_on) ?? null
+  const [code, setCode] = useState<IssuedCode | null>(pending)
   const [error, setError] = useState<string | null>(null)
-  const [channel, setChannel] = useState<SentChannel>('ozon_chat')
+  const [channel, setChannel] = useState<SentChannel>(settings.messages.channel)
   const [busy, setBusy] = useState(false)
   async function issue() {
     setBusy(true)
@@ -615,13 +634,21 @@ export function RewardModal({ row, settings, onClose, onDone }: { row: Participa
       setBusy(false)
     }
   }
-  async function sent() {
+  async function sent(copied: boolean) {
     if (!code) return
-    await markRewardSent(code.id, { channel, sent_on: null, note: null }).catch((err) => setError(errorMessage(err)))
-    onDone(`Промокод ${code.code} для ${row.name} отмечен отправленным`)
+    try {
+      await markRewardSent(code.id, { channel, sent_on: null, note: null })
+      onDone(
+        copied
+          ? `Сообщение с промокодом ${code.code} скопировано — вставьте его в чат. Отмечено отправленным (${settings.channels[channel]})`
+          : `Промокод ${code.code} для ${row.name} отмечен отправленным`,
+      )
+    } catch (err) {
+      setError(errorMessage(err))
+    }
   }
   return (
-    <Modal title={`Промокод для ${row.name}`} onClose={() => (code ? onDone(`${row.name}: выдан промокод ${code.code}`) : onClose())}>
+    <Modal title={`Промокод для ${row.name}`} onClose={() => (code && code !== pending ? onDone(`${row.name}: выдан промокод ${code.code}`) : onClose())}>
       <div className="space-y-4" data-testid="reward-modal">
         <p className="text-sm text-muted">
           Друзья выкупили {row.stats.bought} {plural(row.stats.bought, 'раз', 'раза', 'раз')} · положено промокодов {row.rewards.earned}, выдано {row.rewards.issued}.
@@ -632,7 +659,8 @@ export function RewardModal({ row, settings, onClose, onDone }: { row: Participa
           </Button>
         ) : (
           <>
-            <div className="rounded-lg border border-line bg-soft/60 p-3">
+            {code === pending && <p className="text-sm">Этот промокод уже выдан, но ещё не отмечен отправленным.</p>}
+            <div className="rounded-lg border border-line p-3">
               <CopyText value={code.code} label="Скопировать промокод" testid="reward-code">
                 <span className="font-mono text-lg font-semibold">{code.code}</span>
               </CopyText>
@@ -640,6 +668,7 @@ export function RewardModal({ row, settings, onClose, onDone }: { row: Participa
                 Скидка {code.discount} · действует до {fmtDay(code.valid_until)}
               </p>
             </div>
+            <MessageBox text={code.message} testid="reward-message" />
             <Field label="Где отправили" htmlFor="reward-channel">
               <select id="reward-channel" value={channel} onChange={(e) => setChannel(e.target.value as SentChannel)} className={selectClass}>
                 {Object.entries(settings.channels).map(([k, v]) => (
@@ -649,9 +678,12 @@ export function RewardModal({ row, settings, onClose, onDone }: { row: Participa
                 ))}
               </select>
             </Field>
-            <Button variant="primary" onClick={sent} data-testid="reward-sent">
-              Отметить отправленным
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <CopyAndMark text={code.message} size="md" variant="primary" onMark={() => sent(true)} testid="reward-copy-mark" />
+              <Button onClick={() => sent(false)} data-testid="reward-sent">
+                Только отметить отправленным
+              </Button>
+            </div>
           </>
         )}
         {error && (
@@ -663,4 +695,3 @@ export function RewardModal({ row, settings, onClose, onDone }: { row: Participa
     </Modal>
   )
 }
-

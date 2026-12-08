@@ -12,6 +12,7 @@
   deactivate EMAIL / activate EMAIL           закрыть / вернуть доступ (данные остаются)
   unblock EMAIL                               снять блокировку входа после неудачных попыток
   resync EMAIL                                загрузить заново из Ozon данные всех магазинов аккаунта (90 дней)
+  telegram-check [EMAIL] [--send]             почему не приходят уведомления в Telegram: настройки, связь, бот, чат
 
 Действия с пользователем пишутся в audit_log (action admin.*): журнал не меняется и не удаляется.
 """
@@ -333,10 +334,157 @@ async def supply_recs_check(db: AsyncSession, args, out, _ask) -> None:
                 f"{i['in_transit']} | {shown} | {i['to_order']}")
 
 
+TG_HINT_NETWORK = (
+    "Сервер не достаёт до Telegram (сеть хостинга или блокировка). Бот ждёт и пробует снова сам, но пока связи нет — "
+    "уведомления не уходят. Что можно сделать: спросить хостинг, открыт ли доступ к api.telegram.org; или указать свой "
+    "сервер Bot API / пересылку запросов за рубежом в TELEGRAM_API_URL (docs/TELEGRAM.md, «Сервер не достаёт до Telegram»)."
+)
+
+
+async def telegram_check(db: AsyncSession, args, out, _ask) -> None:
+    """Почему не приходят уведомления в Telegram (правка 07.12.2026): настройки сервера, связь с Telegram, бот (токен,
+    имя, непрочитанные сообщения), привязка чата аккаунта и последние отправки. Только чтение, токен не показывает;
+    `--send` — тестовое сообщение в чат аккаунта (запись в журнал отправок, как кнопка «Отправить тестовое»)."""
+    import re
+    from datetime import UTC, datetime
+
+    import httpx
+    from telegram import Bot
+    from telegram.error import InvalidToken, NetworkError, TelegramError
+
+    from app.integrations.telegram import redact
+    from app.models.notification import (
+        FAILED,
+        PENDING,
+        SENT,
+        NotificationLog,
+        NotificationSettings,
+    )
+    from app.services import notifier, stores
+
+    problems: list[str] = []
+    token, name = settings.TELEGRAM_BOT_TOKEN.strip(), settings.TELEGRAM_BOT_USERNAME.strip().lstrip("@")
+    base = (settings.TELEGRAM_API_URL or "https://api.telegram.org/bot").rstrip("/")
+    out("1. Настройки сервера (.env.prod)")
+    if not token:
+        out("   TELEGRAM_BOT_TOKEN: не задан")
+        problems.append("Впишите TELEGRAM_BOT_TOKEN и TELEGRAM_BOT_USERNAME в .env.prod (README-DEPLOY.md, раздел 6) и "
+                        "выполните ./scripts/compose.sh up -d")
+    elif not re.fullmatch(r"\d{5,}:[\w-]{30,}", token):
+        out("   TELEGRAM_BOT_TOKEN: задан, но не похож на токен BotFather (цифры, двоеточие, 35 знаков)")
+        problems.append("Скопируйте токен из @BotFather заново целиком — без пробелов и кавычек")
+    else:
+        out("   TELEGRAM_BOT_TOKEN: задан")
+    out(f"   TELEGRAM_BOT_USERNAME: {name or 'не задан — на сайте не будет кнопки «Открыть бота»'}")
+    out(f"   SITE_URL: {settings.SITE_URL or 'не задан — в сообщениях не будет ссылок на сайт'}")
+    host = httpx.URL(base).copy_with(path="/", query=None, fragment=None)
+    out(f"   Адрес Telegram: {host.host}" + ("" if settings.TELEGRAM_API_URL else " (обычный)"))
+    if token and not name:
+        problems.append("Впишите TELEGRAM_BOT_USERNAME (имя бота без @) в .env.prod — без него на сайте нет кнопки "
+                        "«Открыть бота»")
+
+    out("2. Связь с Telegram с этого сервера")
+    reachable = False
+    try:
+        async with httpx.AsyncClient(timeout=10) as http:
+            r = await http.get(host)
+        reachable = True
+        out(f"   {host.host}: отвечает (HTTP {r.status_code})")
+    except httpx.HTTPError as e:
+        out(f"   {host.host}: не отвечает за 10 с ({type(e).__name__})")
+        problems.append(TG_HINT_NETWORK)
+
+    out("3. Бот")
+    if token and reachable:
+        bot = Bot(token, base_url=settings.TELEGRAM_API_URL) if settings.TELEGRAM_API_URL else Bot(token)
+        try:
+            async with bot:
+                me = await bot.get_me()
+                hook = await bot.get_webhook_info()
+            out(f"   Telegram принял токен: бот @{me.username}")
+            if name and name.lower() != (me.username or "").lower():
+                out(f"   TELEGRAM_BOT_USERNAME = {name}, а токен — от @{me.username}")
+                problems.append(f"Впишите TELEGRAM_BOT_USERNAME={me.username}: кнопка «Открыть бота» ведёт не на того бота")
+            if hook.url:  # сервис bot при запуске снимает webhook: он есть — бот не запущен или токен у кого-то ещё
+                out("   У бота задан webhook — сообщения уходят не в сервис bot"
+                    + (f" (ошибка webhook: {redact(hook.last_error_message)})" if hook.last_error_message else ""))
+                problems.append("Токен бота подключён ещё где-то (другой сервис или второй запуск): Telegram отдаёт "
+                                "сообщения кому-то одному. Отключите там или выпустите новый токен в @BotFather")
+            if hook.pending_update_count:
+                out(f"   Непрочитанных ботом сообщений: {hook.pending_update_count}")
+                problems.append("Боту пишут, а он не читает — сервис bot не запущен или не достаёт до Telegram: "
+                                "./scripts/compose.sh ps bot и ./scripts/compose.sh logs --tail 50 bot")
+            else:
+                out("   Непрочитанных сообщений нет — бот (если запущен) получает их")
+        except InvalidToken:
+            out("   Telegram не принял токен")
+            problems.append("Токен недействителен (бота удалили или токен перевыпустили): новый — @BotFather → /mybots → "
+                            "бот → API Token; впишите в .env.prod и ./scripts/compose.sh up -d")
+        except NetworkError as e:
+            out(f"   Telegram не ответил: {redact(str(e))}")
+            problems.append(TG_HINT_NETWORK)
+        except TelegramError as e:
+            out(f"   Ошибка Telegram: {redact(str(e))}")
+    else:
+        out("   не проверить: " + ("нет токена" if not token else "нет связи с Telegram"))
+
+    out("4. Подключённые чаты")
+    q = select(NotificationSettings)
+    if args.email:
+        user = await _user(db, args.email)
+        q = q.where(NotificationSettings.user_id == await stores.account_id(db, user.id))
+    rows = list((await db.execute(q)).scalars())
+    emails = dict((await db.execute(select(User.id, User.email).where(User.id.in_([r.user_id for r in rows]))))
+                  .all()) if rows else {}
+    linked = [r for r in rows if r.chat_id]
+    if not linked:
+        out("   ни один аккаунт не подключил Telegram" + (f" ({args.email})" if args.email else ""))
+        if token:
+            problems.append("Подключите чат на сайте: меню аккаунта → «Интеграции» → «Telegram» → «Подключить Telegram» "
+                            "→ «Открыть бота» → «Запустить»")
+    since = datetime.now(UTC) - timedelta(days=7)
+    for r in linked:
+        who = emails.get(r.user_id, r.user_id)
+        state = "бот заблокирован или остановлен в Telegram" if r.blocked_at else "подключён"
+        out(f"   {who}: {state}, с {r.linked_at:%d.%m.%Y}" if r.linked_at else f"   {who}: {state}")
+        if r.blocked_at:
+            problems.append(f"{who}: откройте бота в Telegram и нажмите «Запустить» (или подключите заново)")
+        ids = await stores.store_ids(db, r.user_id)
+        counts = dict((await db.execute(select(NotificationLog.status, func.count()).where(
+            NotificationLog.user_id.in_(ids), NotificationLog.created_at >= since)
+            .group_by(NotificationLog.status))).all())
+        out(f"     за 7 дней: отправлено {counts.get(SENT, 0)}, не отправлено {counts.get(FAILED, 0)}, "
+            f"ждут отправки {counts.get(PENDING, 0)}")
+        if not counts:
+            out("     за 7 дней в Telegram ничего не ставилось — что присылать: «Аккаунт → Уведомления»")
+        last_error = await db.scalar(select(NotificationLog.error).where(
+            NotificationLog.user_id.in_(ids), NotificationLog.status == FAILED, NotificationLog.error.is_not(None))
+            .order_by(NotificationLog.created_at.desc()).limit(1))
+        if last_error:
+            out(f"     последняя ошибка отправки: {redact(last_error)}")
+        if counts.get(PENDING) and not counts.get(SENT):
+            problems.append(f"{who}: сообщения ждут отправки — проверьте, что запущены worker и beat: "
+                            "./scripts/compose.sh ps (отправка — раз в 5 минут, тихие часы — позже)")
+        if args.send and token and reachable:
+            try:
+                await notifier.send_test(db, r.user_id)
+                out("     тестовое сообщение отправлено — проверьте Telegram")
+            except notifier.NotifyError as e:
+                out(f"     тестовое сообщение не ушло: {e}")
+                problems.append(f"{who}: {e}")
+
+    out("Итог")
+    if not problems:
+        out("   Всё в порядке. Если сообщений всё равно нет — проверьте, что сервис bot и worker запущены: "
+            "./scripts/compose.sh ps; что присылать — «Аккаунт → Уведомления».")
+    for i, p in enumerate(dict.fromkeys(problems), 1):
+        out(f"   {i}. {p}")
+
+
 COMMANDS = {
     "create-user": create_user, "reset-password": reset_password, "invite": invite, "invites": invites,
     "revoke-invite": revoke_invite, "users": users, "deactivate": deactivate, "activate": activate, "unblock": unblock,
-    "resync": resync, "supply-recs-check": supply_recs_check,
+    "resync": resync, "supply-recs-check": supply_recs_check, "telegram-check": telegram_check,
 }
 
 
@@ -369,6 +517,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("email")
     c.add_argument("--limit", type=int, default=100, help="сколько товаров спросить (по умолчанию 100)")
     c.add_argument("--offer", action="append", help="артикул товара (можно несколько раз) — спросить только эти")
+    c = sub.add_parser("telegram-check", help="почему не приходят уведомления в Telegram (только чтение)")
+    c.add_argument("email", nargs="?", help="только этот аккаунт (иначе — все подключённые)")
+    c.add_argument("--send", action="store_true", help="отправить тестовое сообщение в подключённый чат")
     for c in sub.choices.values():
         c._positionals.title, c._optionals.title = "аргументы", "параметры"
     return p
