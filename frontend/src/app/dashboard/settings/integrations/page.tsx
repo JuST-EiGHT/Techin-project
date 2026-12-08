@@ -10,7 +10,7 @@ import { BanksPanel } from '@/components/settings/Banks'
 import { IntegrationsSummary } from '@/components/settings/IntegrationsSummary'
 import { OzonKeysPanel } from '@/components/settings/OzonKeys'
 import { StoresPanel } from '@/components/settings/OzonStores'
-import { TelegramPanel } from '@/components/settings/Telegram'
+import { TelegramPanel, useTelegramOn } from '@/components/settings/Telegram'
 
 type Tab = 'ozon' | 'banks' | 'telegram'
 const TABS: { value: Tab; label: string; hint: string }[] = [
@@ -31,7 +31,10 @@ function Integrations() {
   const params = useSearchParams()
   const router = useRouter()
   const raw = params.get('tab')
-  const tab: Tab = TABS.some((t) => t.value === raw) ? (raw as Tab) : 'ozon'
+  const tgOn = useTelegramOn() // бот выключен на сервере — вкладки Telegram нет (старые ссылки ведут на «Ozon»)
+  const tabs = TABS.filter((t) => t.value !== 'telegram' || tgOn)
+  if (raw === 'telegram' && tgOn === null) return null
+  const tab: Tab = tabs.some((t) => t.value === raw) ? (raw as Tab) : 'ozon'
   const open = (t: Tab) => router.replace(t === 'ozon' ? '/dashboard/settings/integrations' : `/dashboard/settings/integrations?tab=${t}`, { scroll: false })
 
   return (
@@ -45,7 +48,7 @@ function Integrations() {
       </div>
       <IntegrationsSummary onOpen={open} />
       <div className="flex flex-wrap gap-x-1 border-b border-line" role="tablist" aria-label="Интеграции">
-        {TABS.map((t) => (
+        {tabs.map((t) => (
           <button
             key={t.value}
             type="button"

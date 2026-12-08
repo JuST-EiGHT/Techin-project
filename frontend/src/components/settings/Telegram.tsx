@@ -58,6 +58,19 @@ type LinkCode = { code: string; expires_at: string; bot_username: string | null;
 
 export const TELEGRAM_HREF = '/dashboard/settings/integrations?tab=telegram'
 
+/** Включён ли бот на сервере (задан TELEGRAM_BOT_TOKEN); null — ещё не знаем. Без бота Telegram в интерфейсе не
+ *  показываем (решение владельца 08.12.2026: с сервера Telegram недоступен — бот выключен, подключать нечего). */
+export function useTelegramOn(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => {
+    api
+      .get<NotifySettings>('/notifications/settings')
+      .then(({ data }) => setOn(data.bot_configured))
+      .catch(() => setOn(false))
+  }, [])
+  return on
+}
+
 export function TelegramPanel() {
   const [data, setData] = useState<NotifySettings | null>(null)
   const [code, setCode] = useState<LinkCode | null>(null)

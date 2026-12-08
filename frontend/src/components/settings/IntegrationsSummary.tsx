@@ -47,11 +47,10 @@ export function IntegrationsSummary({ onOpen }: { onOpen: (tab: Tab) => void }) 
           : { tab: 'banks', title: 'Банки', state: 'ok', label: `Работает (${banks.length})`, last: latest(banks.map((b) => b.last_sync_at)), note: null },
     )
   }
-  if (tg) {
+  if (tg?.bot_configured) {
+    // бот выключен на сервере — карточки Telegram нет совсем (решение владельца 08.12.2026)
     cards.push(
-      !tg.bot_configured
-        ? { tab: 'telegram', title: 'Telegram', state: 'off', label: 'Нет на сервере', last: null, note: 'Бот на сервере не настроен — уведомления видны на сайте.' }
-        : !tg.linked
+      !tg.linked
           ? { tab: 'telegram', title: 'Telegram', state: 'off', label: 'Не подключён', last: null, note: 'Подключите — уведомления будут приходить в чат.' }
           : tg.blocked
             ? { tab: 'telegram', title: 'Telegram', state: 'bad', label: 'Бот не может написать', last: tg.last_sent_at, note: 'Запустите бота в Telegram снова (/start) или подключите заново.' }
@@ -60,7 +59,7 @@ export function IntegrationsSummary({ onOpen }: { onOpen: (tab: Tab) => void }) 
   }
   if (cards.length === 0) return null
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" data-testid="integrations-summary">
+    <div className={`grid grid-cols-1 gap-3 ${cards.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`} data-testid="integrations-summary">
       {cards.map((c) => (
         <button key={c.tab} type="button" onClick={() => onOpen(c.tab)} className={`flex flex-col rounded-xl border bg-card p-4 text-left hover:border-accent ${TONE[c.state].split(' ')[0]}`} data-testid={`summary-${c.tab}`} data-state={c.state}>
           <div className="flex items-baseline gap-2">
