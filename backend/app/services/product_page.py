@@ -6,7 +6,8 @@
   что в «Аналитике» (10.3, 10.9); за период без начислений — нет данных, а не 0;
 - цены и скидки — калькулятор 4.2: зачёркнутая цена → ваша цена → с акциями продавца → цена в каждой текущей акции
   (и в акциях, куда товар можно добавить), маржа и прибыль с 1 шт. в каждом случае и насколько она меньше, чем при
-  вашей цене. Цену для покупателя со скидкой за счёт Ozon (`customer_price`) Ozon отдаёт только с подпиской Premium Pro;
+  вашей цене. Цена для покупателя со скидкой за счёт Ozon и СПП (шаг 4.3b) — отдельным блоком: сейчас и по дням за
+  период рядом с вашей ценой (`services/customer_price.block`); Ozon отдаёт её только с подпиской Premium Pro;
 - остатки по кластерам и своим складам — последние снимки (1.3), поставка и срочность — «Поставки» (5.2), риск
   дефицита — срочность поставки, иначе статус остатка по порогам 5.1;
 - история: себестоимость (2.3), изменения цены через сервис (6.4), участие в акциях (4.3) — последние записи за год.
@@ -24,7 +25,7 @@ from app.engine.products import positive
 from app.models.product import Product
 from app.models.promotion import Promotion, PromotionProduct
 from app.schemas.sync import utc
-from app.services import price_history, product_pnl, products, supply
+from app.services import customer_price, price_history, product_pnl, products, supply
 from app.services.pnl_service import PnLRequest
 from app.services.promotion_history import history as participation_history
 
@@ -33,8 +34,8 @@ HISTORY_SHOWN = 5
 URGENCY_RANK = {"critical": 0, "urgent": 1, "planned": 2}
 PRICE_NOTE = (
     "Маржа и прибыль с 1 шт. — калькулятор цены: комиссия, эквайринг, реклама, логистика, себестоимость с НДС, налоги "
-    "по профилю; до налога на прибыль. Цену для покупателя со скидкой за счёт Ozon Ozon отдаёт только продавцам с "
-    "подпиской Premium Pro — её здесь нет."
+    "по профилю; до налога на прибыль — от вашей цены. Скидку за свой счёт (СПП) оплачивает Ozon: цена для покупателя "
+    "на маржу не влияет, она — в «Юнит-экономике»."
 )
 
 
@@ -60,6 +61,10 @@ async def stats(db: AsyncSession, user_id: uuid.UUID, product_id: uuid.UUID, dat
         "pnl": rows.get(product.offer_id),
         "cost_basis": pnl_data["cost_basis"],
         "prices": await price_levels(db, ctx, product),
+        "customer_price": await customer_price.block(
+            db, product.id, positive(ctx.pricing.prices[product.id].price) if product.id in ctx.pricing.prices else None,
+            ctx.pricing.customer.get(product.id), date_from, date_to,
+        ),
         "clusters": clusters,
         "supply_known": report["postings_known"],
         "risk": risk(detail["item"], own),

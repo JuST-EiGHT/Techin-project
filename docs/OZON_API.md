@@ -67,6 +67,7 @@ HTTP-коды для этих текстов в документации не у
 | Карточки товаров | POST | `/v3/product/info/list` | до 1000 идентификаторов за запрос; `product_id` — массив **строк** int64; ответ `{"items": [...]}` |
 | Дерево категорий и типов (шаг 10.3) | POST | `/v1/description-category/tree` | `language` (`DEFAULT` — русский); весь каталог Ozon одним ответом: `result[]{description_category_id, category_name, disabled, children[]}`, на последнем уровне — типы `{type_id, type_name}` |
 | Цены, комиссии, индексы | POST | `/v5/product/info/prices` | `limit` 1–1000 (обязателен), `filter` обязателен, пагинация `cursor` |
+| Цена для покупателя (шаг 4.3b) | POST | `/v1/product/prices/details` | **только с подпиской Premium Pro** (без неё — отказ, синхронизация товаров не падает); `skus` — массив **строк** int64, 1–1000; ответ `prices[]{sku, offer_id, customer_price{amount, currency}, price{amount}, discount_percent, price_indexes, weight_index}`; суммы — строками |
 | Остатки (FBO, FBS, rFBS, FBP) | POST | `/v4/product/info/stocks` | `limit` до 1000, `cursor` |
 | Остатки FBO по кластерам/складам, продажи за 28 дней | POST | `/v1/analytics/stocks` | раздел «FBO → Управление остатками»; только одно из `cluster_ids` / `macrolocal_cluster_ids`; кластеры — `/v1/cluster/list` |
 | Склады FBS и rFBS | POST | `/v2/warehouse/list` | `limit` ≤ 200, `cursor`; FBO-складов в нём нет |
@@ -224,8 +225,25 @@ Seller API нельзя: есть только отчёты по вывозу и
 `/v1/actions` в документации не помечен устаревшим.
 
 Пригодится позже: `price.net_price` — себестоимость, которую продавец может передать в Ozon
-через `/v1/product/import/prices` (`prices.net_price`); `/v1/product/prices/details` — цена
-для покупателя (`customer_price`), но только с подпиской Premium Pro.
+через `/v1/product/import/prices` (`prices.net_price`).
+
+### Цена для покупателя (шаг 4.3b)
+
+`/v1/product/prices/details` сверен с выгрузкой 2026-10 (09.12.2026). «Цена на сайте» из кабинета Ozon — со скидкой за счёт
+Ozon и с акциями. Не путать с `marketing_price` в нашей базе: это `price.marketing_seller_price` — цена с акциями
+продавца, без скидки Ozon.
+
+| Поле ответа | Что значит | У нас |
+|---|---|---|
+| `customer_price.amount` | цена, которую видит покупатель | `customer_prices.customer_price`; пусто, 0 или `{}` — нет данных (null), не 0 |
+| `customer_price.currency` | валюта | `currency` |
+| `price.amount` | предельная цена без акций: выше неё Ozon цену для покупателя не поднимет | `price_limit` |
+| `discount_percent` | процент скидки за счёт Ozon — **Deprecated** | только в `raw`; СПП считаем сами: (ваша цена − цена для покупателя) / ваша цена × 100 (`engine/customer_price.spp`) |
+
+Запрос — вместе с синхронизацией товаров (`_products_job`, то же расписание), по SKU магазина (архивные — тоже) пачками по
+1000. Отказ (нет Premium Pro → 403 или ключ без прав) и любая ошибка Ozon — не провал синхронизации: в журнале запусков
+`stats.customer_prices_error` простыми словами. SKU нет в ответе — снимок не пишем (нет данных). Снимок — только при
+изменении (`services/sync/customer_prices.changed_snapshot`). На реальном ключе ещё не проверен.
 
 ### Категории товаров (шаг 10.3)
 

@@ -12,6 +12,7 @@ import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
 import { PromoActionModal } from '@/components/promo-action'
 import { PromotionResultsBlock } from '@/components/promo-results'
+import { CUSTOMER_PRICE_LABEL, CustomerPrice, CustomerPriceHelp, HELP_LABEL } from '@/components/customer-price'
 import { SearchBox } from '@/components/filters'
 import { SyncRefresh } from '@/components/sync'
 import { pctText, rub } from '@/components/reports'
@@ -35,11 +36,12 @@ import { useLowMargin } from '@/lib/settings'
 import { type SortDir, type SortState, type SortValue, SortTh, num, sortRows } from '@/components/table'
 import { useReturnState } from '@/lib/return-to'
 
-type PromoSort = 'offer' | 'price' | 'other' | 'breakeven' | 'min' | 'stock' | 'margin'
+type PromoSort = 'offer' | 'price' | 'customer' | 'other' | 'breakeven' | 'min' | 'stock' | 'margin'
 // значение колонки для сортировки; у кандидата цена — цена входа (как в таблице и Excel)
 const PROMO_SORT: Record<PromoSort, (r: PromoProductRow) => SortValue> = {
   offer: (r) => r.product.offer_id,
   price: (r) => num(r.is_active ? r.action_price : num(r.max_action_price) ? r.max_action_price : r.action_price),
+  customer: (r) => num(r.customer_price),
   other: (r) => {
     const prices = (r.other_promotions ?? []).map((o) => num(o.action_price)).filter((v): v is number => v !== null)
     return prices.length ? Math.min(...prices) : null
@@ -228,7 +230,7 @@ function PromotionPage() {
             </p>
           ) : (
             <div className="overflow-x-auto border-t border-line">
-              <table className="w-full min-w-[66rem] text-[13px]" data-testid="promo-table">
+              <table className="w-full min-w-[72rem] text-[13px]" data-testid="promo-table">
                 <thead className="bg-soft/60 text-left text-xs text-muted">
                   <tr>
                     <SortTh {...th('offer')} kind="text" className="px-3 py-2.5 font-medium">
@@ -241,11 +243,21 @@ function PromotionPage() {
                       title={
                         tab === 'candidates'
                           ? 'Максимальная цена, по которой Ozon примет товар в акцию; под ней — ваша цена без акции'
-                          : `Цена для покупателя во время акции; под ней — ваша цена без акции и скидка${tab === 'all' ? '. У товаров, которые можно добавить, — цена входа: «до …»' : ''}`
+                          : `Цена товара в акции; под ней — ваша цена без акции и скидка${tab === 'all' ? '. У товаров, которые можно добавить, — цена входа: «до …»' : ''}`
                       }
                       sub={<span className="text-[11px]">ваша цена · скидка</span>}
                     >
                       {tab === 'candidates' ? 'Цена входа' : 'Цена в акции'}
+                    </SortTh>
+                    <SortTh
+                      {...th('customer')}
+                      align="right"
+                      className="px-3 py-2.5 font-medium"
+                      help={<CustomerPriceHelp />}
+                      helpLabel={HELP_LABEL}
+                      sub={<span className="text-[11px]">на сайте · СПП</span>}
+                    >
+                      {CUSTOMER_PRICE_LABEL}
                     </SortTh>
                     <SortTh
                       {...th('other')}
@@ -378,6 +390,9 @@ function Row({ r, wholeStock, frozen, onAction }: { r: PromoProductRow; wholeSto
           ваша {rub(r.price)}
           {r.discount_pct !== null && r.is_active && ` · −${r.discount_pct} %`}
         </div>
+      </td>
+      <td className={td} data-testid="promo-customer-price">
+        <CustomerPrice r={r} />
       </td>
       <td className="px-3 py-2 align-top text-xs" data-testid="promo-other-cell">
         <OtherPromos items={r.other_promotions ?? []} />

@@ -259,7 +259,8 @@ async def test_excel_round_trip(client, tokens, sessions, ozon):  # noqa: F811
     content = await download(client, tokens)
     rows = sheet(content)
     assert rows[0] == ["Артикул", "Название (справочно)", "Цена сейчас, руб. (справочно)",
-                       "Минимальная по расчёту (справочно)", "Целевая по расчёту (справочно)", "Новая цена, руб."]
+                       "Минимальная по расчёту (справочно)", "Целевая по расчёту (справочно)", "Новая цена, руб.",
+                       "Цена для покупателя, руб. (справочно)", "СПП, % (справочно)"]  # шаг 4.3b — после «Новой цены»
     data = {r[0]: r for r in rows[1:]}
     assert set(data) == {OFFER, "ACB305523.NAC.JP", "6000-2RS.C3.SRL.NAC.JP"}
     assert data[OFFER][2] == data[OFFER][5] == 540  # «Новая цена» = текущая

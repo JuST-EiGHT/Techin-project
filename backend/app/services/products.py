@@ -180,6 +180,7 @@ def build_row(ctx: Context, p: Product) -> dict:
         "price": money(price), "old_price": money(engine.positive(snap.old_price)) if snap else None,
         "marketing_price": money(engine.positive(snap.marketing_price)) if snap else None,
         "min_price": money(engine.positive(snap.min_price)) if snap else None,
+        **pc.customer_fields(p.id),
         "commission_pct": commission_pct, "commission": engine.percent_of(price, commission_pct),
         "acquiring_pct": acquiring_pct, "price_updated_at": utc(snap.snapshot_at) if snap else None,
         "cost_price": cost, "cost_with_vat": cost_with_vat,
@@ -242,7 +243,8 @@ def select_rows(
 # ── CSV ──
 CSV_COLUMNS = [
     ("offer_id", "Артикул"), ("name", "Название"), ("ozon_sku", "SKU"), ("price", "Цена, руб."),
-    ("min_price", "Мин. цена в Ozon, руб."), ("commission_pct", "Комиссия, %"), ("commission", "Комиссия, руб."),
+    ("min_price", "Мин. цена в Ozon, руб."), ("customer_price", "Цена для покупателя, руб."), ("spp_pct", "СПП, %"),
+    ("commission_pct", "Комиссия, %"), ("commission", "Комиссия, руб."),
     ("cost_price", "Себестоимость без НДС, руб."), ("cost_with_vat", "Себестоимость с НДС, руб."),
     ("stock", "Остаток, шт."), ("in_transit", "В пути, шт."), ("avg_daily_sales", "Продажи в день, шт."),
     ("days_of_supply", "Дней запаса"), ("stock_status", "Остаток"), ("unit_profit", "Остаётся с 1 шт., руб."),

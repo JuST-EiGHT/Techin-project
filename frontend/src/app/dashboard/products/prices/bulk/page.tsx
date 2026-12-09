@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 
 import { FormError } from '@/components/AuthForm'
+import { CustomerPriceInline } from '@/components/customer-price'
 import { PricesTabs } from '@/components/prices-tabs'
 import { PageHeader } from '@/components/ui'
 import { Badge, pctText, rub } from '@/components/reports'
@@ -404,6 +405,9 @@ function ProductPicker({
                     <span className="text-faint">
                       мин. {rub(r.min_price)} · цель {rub(r.target_price)}
                     </span>
+                    <span className="block">
+                      <CustomerPriceInline r={r} />
+                    </span>
                   </span>
                 </label>
               </li>
@@ -651,6 +655,9 @@ function PreviewRow({ i }: { i: BulkPreviewItem }) {
               маржа {pctText(i.margin_before)} → <span className={profitTone(i.profit_after)}>{pctText(i.margin_after)}</span>
             </span>
           )}
+          <span className="block">
+            <CustomerPriceInline r={i} />
+          </span>
         </span>
       </div>
       {i.note && <p className="mt-1 text-xs text-muted">{i.note}</p>}

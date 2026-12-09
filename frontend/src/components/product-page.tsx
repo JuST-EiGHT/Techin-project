@@ -5,6 +5,7 @@
 // GET /products/{id}/stats и готовые запросы аналитики; своих расчётов на странице нет.
 import Link from 'next/link'
 
+import { CustomerPriceBlockView } from '@/components/customer-price'
 import { ResultLine } from '@/components/promo-results'
 import { Badge, fmtDateTime, fmtDay, pctText, rub, rubSigned } from '@/components/reports'
 import { UnitEconomics, signTone } from '@/components/products-pnl'
@@ -174,6 +175,7 @@ export function UnitBlock({ data, costLabel, profitHref, lowMargin }: { data: Pr
           Дней без начислений: {data.period.missing_days} из {data.period.days_total} — цифры могут быть меньше настоящих.
         </p>
       )}
+      <CustomerPriceBlockView block={data.customer_price} />
     </Box>
   )
 }

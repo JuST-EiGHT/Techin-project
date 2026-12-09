@@ -1,6 +1,7 @@
 // Акции Ozon (шаги 1.5, 4.3): типы ответов /promotions и подписи — общие для списка, страницы акции и истории.
 // 10.16: минимальная цена для участия, результаты акций и участий.
 
+import type { CustomerPriceFields } from '@/components/customer-price'
 export type Promotion = {
   id: string
   ozon_action_id: number
@@ -40,7 +41,7 @@ export type PromoTerm = { key: string; label: string; detail: string | null; sou
 
 export type MarginLevel = 'negative' | 'low' | 'ok'
 
-export type PromoProductRow = {
+export type PromoProductRow = CustomerPriceFields & {
   product: { id: string; offer_id: string; name: string | null; ozon_sku: number | null }
   action_price: string | null
   price: string | null

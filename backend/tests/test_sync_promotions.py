@@ -505,11 +505,12 @@ async def test_api_other_promotions_and_export(sessions, client, tokens, ozon):
     wb = load_workbook(io.BytesIO(r.content))
     ws = wb["Товары акции"]
     head = [c.value for c in ws[1]]
-    assert head[:6] == ["Статус", "Артикул", "SKU Ozon", "Название", "Ваша цена, ₽", "Цена в акции / цена входа, ₽"]
+    assert head[:6] == ["Статус", "Артикул", "SKU Ozon", "Название", "Ваша цена, ₽", "Цена для покупателя, ₽"]
+    assert head[6:8] == ["СПП, %", "Цена в акции / цена входа, ₽"]  # шаг 4.3b
     assert ws.max_row == 1 + len(items)
     statuses = [ws.cell(row=i, column=1).value for i in range(2, ws.max_row + 1)]
     assert statuses.count("кандидат") == 1
-    assert "Эластичный бустинг" in ws.cell(row=1 + [i["product"]["offer_id"] for i in items].index("6000-2RS.C3.SRL.NAC.JP") + 1, column=16).value
+    assert "Эластичный бустинг" in ws.cell(row=1 + [i["product"]["offer_id"] for i in items].index("6000-2RS.C3.SRL.NAC.JP") + 1, column=18).value
     assert wb["Пояснения"]["A1"].value == "Акция «Скидка на сток»"
 
     other_user = {"email": "other2@example.com", "password": "strongpass2"}

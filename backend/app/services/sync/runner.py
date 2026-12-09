@@ -30,6 +30,7 @@ from app.models.sync_run import ACTIVE_STATUSES, FAILED, QUEUED, RUNNING, SUCCES
 from app.services.pnl_cache import cache
 from app.services import storage_report
 from app.services.sync.categories import refresh as sync_categories
+from app.services.sync.customer_prices import customer_price_error, sync_customer_prices
 from app.services.sync.discount_tasks import sync_discount_tasks
 from app.services.sync.products import sync_products
 from app.services.sync.promotions import sync_promotions
@@ -92,6 +93,12 @@ async def _products_job(db: AsyncSession, user_id: uuid.UUID, client: OzonClient
         await db.rollback()
         log.warning("Категории Ozon у пользователя %s не загружены: %s (%s)", user_id, e.message, e.ozon_message)
         stats["categories_error"] = e.message
+    try:  # цена для покупателя (шаг 4.3b): метод только с Premium Pro — его отказ не ломает товары и цены
+        stats["customer_prices"] = (await sync_customer_prices(db, user_id, client)).as_dict()
+    except OzonAPIError as e:
+        await db.rollback()
+        log.warning("Цена для покупателя у пользователя %s не загружена: %s (%s)", user_id, e.message, e.ozon_message)
+        stats["customer_prices_error"] = customer_price_error(e)
     return stats
 
 

@@ -46,7 +46,7 @@ from app.models.price_change import (
     PriceChange,
 )
 from app.models.product import Product
-from app.services import audit, price_safety, pricing
+from app.services import audit, customer_price, price_safety, pricing
 from app.services.price_updater import (
     ACTION,
     ARCHIVED,
@@ -267,6 +267,7 @@ async def preview(
             "preview_id": row.id, "product": _product(item.product), "group": _group(errors, warnings),
             "price_before": cur, "price_after": item.price, "change_pct": result.change_pct if result else None,
             "note": item.note, "line": item.line, "errors": errors, "warnings": warnings,
+            **customer_price.fields(cur, ctx.customer.get(item.product.id)),  # 4.3b: для показа, в проверки не входит
             "profit_before": figures.get("profit_before"), "profit_after": figures.get("profit_after"),
             "margin_before": figures.get("margin_before"), "margin_after": figures.get("margin_after"),
         })
@@ -519,6 +520,10 @@ PRICE_SPEC = TemplateSpec(
             hint="Цену, которую поставить в Ozon, — число больше 0, например 1250,50. Не меняете — оставьте как есть "
                  "или сотрите: такие строки пропускаются.",
         ),
+        Column("customer_price", "Цена для покупателя, руб. (справочно)", kind="money", width=16, reference=True,
+               hint="Цена на сайте Ozon со скидкой за счёт Ozon и акциями — для сравнения, при загрузке не читается."),
+        Column("spp_pct", "СПП, % (справочно)", width=10, reference=True,
+               hint="Скидка Ozon за свой счёт в % от вашей цены — для сравнения, при загрузке не читается."),
     ),
     required=(("offer_id",), ("new_price",)),
     missing_columns=(
@@ -547,7 +552,8 @@ async def template(db: AsyncSession, user_id: uuid.UUID, fmt: str, filters: set[
     rows, _ = await pricing.table(db, user_id)
     rows = sorted((r for r in rows if pricing.passes(r, filters)), key=lambda r: r["offer_id"])
     return build_file(fmt, PRICE_SPEC, [
-        {"offer_id": r["offer_id"], "name": r["name"], "price": r["price"], "min_price": r["min_price"],
+        {"offer_id": r["offer_id"], "name": r["name"], "price": r["price"], "customer_price": r["customer_price"],
+         "spp_pct": r["spp_pct"], "min_price": r["min_price"],
          "target_price": r["target_price"], "new_price": r["price"]}
         for r in rows
     ])

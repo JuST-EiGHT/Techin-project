@@ -15,13 +15,14 @@ import { PageHeader } from '@/components/ui'
 import { ProductPanel } from '@/components/product-panel'
 import { Badge, pctText, rub } from '@/components/reports'
 import { SortTh as TableSortTh } from '@/components/table'
+import { CUSTOMER_PRICE_LABEL, CustomerPrice, CustomerPriceHelp, HELP_LABEL } from '@/components/customer-price'
 import { api, errorMessage } from '@/lib/api'
 import { PRICE_FILTERS, type PriceFilter, type PriceRow, type PricesPage, type Suggestion, type Suggestions } from '@/lib/pricing'
 import { marginTone } from '@/lib/products'
 import { useLowMargin, useOnPriceSettingsChange } from '@/lib/settings'
 import { useReturnState } from '@/lib/return-to'
 
-type Sort = 'offer_id' | 'price' | 'min_price' | 'target_price' | 'margin' | 'promo_margin'
+type Sort = 'offer_id' | 'price' | 'customer_price' | 'min_price' | 'target_price' | 'margin' | 'promo_margin'
 
 const PAGE = 50
 const ALL: PriceFilter[] = PRICE_FILTERS.map((f) => f.value)
@@ -123,8 +124,10 @@ function Prices() {
 
   const open = (id: string) => setUrl({ product: id })
   const th = 'whitespace-nowrap px-3 py-2 font-normal'
-  const SortTh = ({ s, left, children, title }: { s: Sort; first?: 'asc' | 'desc'; left?: boolean; children: React.ReactNode; title?: string }) => (
+  const SortTh = ({ s, left, children, title, help }: { s: Sort; first?: 'asc' | 'desc'; left?: boolean; children: React.ReactNode; title?: string; help?: React.ReactNode }) => (
     <TableSortTh
+      help={help}
+      helpLabel={HELP_LABEL}
       active={sort === s ? order : null}
       onSort={(dir) => sortBy(s, dir)}
       resettable={s !== 'offer_id'}
@@ -278,7 +281,7 @@ function Prices() {
           ) : (
             <section className="overflow-hidden rounded-xl border border-line bg-card">
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[46rem] text-[13px]" data-testid="prices-table">
+                <table className="w-full min-w-[52rem] text-[13px]" data-testid="prices-table">
                   <thead className="border-b border-line text-left text-xs text-muted">
                     <tr>
                       <SortTh s="offer_id" first="asc" left>
@@ -286,6 +289,9 @@ function Prices() {
                       </SortTh>
                       <SortTh s="price" first="desc" title="Ваша цена в Ozon">
                         Цена
+                      </SortTh>
+                      <SortTh s="customer_price" first="desc" help={<CustomerPriceHelp />}>
+                        {CUSTOMER_PRICE_LABEL}
                       </SortTh>
                       <SortTh s="min_price" first="desc" title="Ниже неё каждая продажа — в минус">
                         Мин.
@@ -355,6 +361,9 @@ function Row({ r, selected, onOpen }: { r: PriceRow; selected: boolean; onOpen: 
       <td className={`${td} ${r.below_min ? 'font-semibold text-bad' : ''}`} data-testid="price-cell">
         {rub(r.price)}
         {r.below_min && r.min_price && r.price && <div className="text-[11px] font-normal">−{rub(String(Number(r.min_price) - Number(r.price)))} до мин.</div>}
+      </td>
+      <td className={td} data-testid="customer-price-cell">
+        <CustomerPrice r={r} />
       </td>
       <td className={`${td} ${r.min_price === null ? 'text-warn' : ''}`} title={why || undefined}>
         {r.min_price !== null ? rub(r.min_price) : r.missing.length ? 'нет данных' : 'недостижима'}

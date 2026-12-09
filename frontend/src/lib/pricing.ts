@@ -1,4 +1,5 @@
 // Калькулятор цены (шаг 4.2): типы ответов /price и подписи — общие для страницы цен и панели товара.
+import type { CustomerPriceFields } from '@/components/customer-price'
 
 export type Breakdown = {
   price: string
@@ -112,7 +113,7 @@ export type Overrides = {
 export const EXTRA_WHY =
   'Ваши расходы долей цены, которых нет в начислениях Ozon: фулфилмент, кредит, бонус менеджеру и т. п. Входят в минимальную и целевую цену и маржу во всех таблицах.'
 
-export type PriceRow = {
+export type PriceRow = CustomerPriceFields & {
   id: string
   offer_id: string
   name: string | null
@@ -235,7 +236,7 @@ export type PriceApplyResult = {
 export type BulkWay = 'target_margin' | 'percent' | 'min_plus' | 'file'
 export type BulkGroup = 'ok' | 'warn' | 'blocked'
 
-export type BulkPreviewItem = {
+export type BulkPreviewItem = CustomerPriceFields & {
   preview_id: string
   product: { id: string; offer_id: string; name: string | null }
   group: BulkGroup

@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.customer_price import CustomerPriceFields
+
 
 class DiscountProduct(BaseModel):
     id: uuid.UUID
@@ -24,7 +26,7 @@ class DiscountLastDecision(BaseModel):
     error: str | None = None
 
 
-class DiscountRow(BaseModel):
+class DiscountRow(CustomerPriceFields):
     id: uuid.UUID
     ozon_task_id: int
     sku: int | None = None

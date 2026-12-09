@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { CopyText } from '@/components/copy'
+import { CUSTOMER_PRICE_LABEL, CustomerPrice, CustomerPriceHelp, HELP_LABEL } from '@/components/customer-price'
 import { FormError } from '@/components/AuthForm'
 import { PromoActionModal } from '@/components/promo-action'
 import { PromoHistory } from '@/components/promo-history'
@@ -361,6 +362,7 @@ function AutoAddedTable({ refresh, onChanged }: { refresh: number; onChanged: ()
     offer: (r) => r.product.offer_id,
     promo: (r) => r.promotion.title,
     price: (r) => num(r.action_price),
+    customer: (r) => num(r.customer_price),
     margin: (r) => num(r.margin_in_promo),
   })
 
@@ -381,7 +383,7 @@ function AutoAddedTable({ refresh, onChanged }: { refresh: number; onChanged: ()
       ) : (
         <div className="overflow-hidden rounded-xl border border-line bg-card shadow-card">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[44rem] text-[13px]">
+            <table className="w-full min-w-[50rem] text-[13px]">
               <thead className="bg-soft/60 text-left text-xs text-muted">
                 <tr>
                   <SortTh {...auto.th('offer')} kind="text" className="px-3 py-2.5 font-medium">
@@ -392,6 +394,9 @@ function AutoAddedTable({ refresh, onChanged }: { refresh: number; onChanged: ()
                   </SortTh>
                   <SortTh {...auto.th('price')} align="right" className="px-3 py-2.5 font-medium">
                     Цена в акции
+                  </SortTh>
+                  <SortTh {...auto.th('customer')} align="right" className="px-3 py-2.5 font-medium" help={<CustomerPriceHelp />} helpLabel={HELP_LABEL}>
+                    {CUSTOMER_PRICE_LABEL}
                   </SortTh>
                   <SortTh {...auto.th('margin')} align="right" className="px-3 py-2.5 font-medium">
                     Маржа
@@ -418,6 +423,9 @@ function AutoAddedTable({ refresh, onChanged }: { refresh: number; onChanged: ()
                         {rub(row.price)}
                         {row.discount_pct !== null && ` · −${row.discount_pct} %`}
                       </div>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                      <CustomerPrice r={row} />
                     </td>
                     <td className={`whitespace-nowrap px-3 py-2 text-right font-medium tabular-nums ${row.margin_level ? MARGIN_TEXT[row.margin_level] : 'text-muted'}`}>
                       {pctText(row.margin_in_promo)}

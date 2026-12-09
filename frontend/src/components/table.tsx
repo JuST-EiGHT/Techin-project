@@ -12,6 +12,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 
 import { useExclusiveMenu } from '@/hooks/useDismiss'
+import { HelpTip } from '@/components/ui'
 import { useReturnState } from '@/lib/return-to'
 
 export type SortDir = 'asc' | 'desc'
@@ -103,6 +104,8 @@ type MenuPos = { top: number; left: number; above: number }
 export function SortTh({
   children,
   sub,
+  help,
+  helpLabel,
   active,
   onSort,
   kind = 'number',
@@ -119,6 +122,9 @@ export function SortTh({
   children: React.ReactNode
   /** Серая вторая строка заголовка: «За 28 дней», «₽». */
   sub?: React.ReactNode
+  /** «?» рядом с заголовком — что в колонке и откуда (правило 15); не внутри кнопки сортировки */
+  help?: React.ReactNode
+  helpLabel?: string
   active: SortDir | null
   onSort: (dir: SortDir | null) => void
   kind?: SortKind
@@ -199,6 +205,25 @@ export function SortTh({
   const Arrow = active === 'desc' ? ArrowDown : ArrowUp
   const key = testid ?? 'sort'
   const Cell = as
+  const sortButton = (
+    <button
+      ref={button}
+      type="button"
+      onClick={() => (open ? close() : place())}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      className={`group inline-flex ${help ? '' : 'w-full'} items-start gap-1 font-[inherit] hover:text-fg ${justify} ${active ? 'text-fg' : ''}`}
+      data-testid={key}
+      data-sort={active ?? undefined}
+    >
+      <span className="min-w-0">
+        <span className="block">{children}</span>
+        {sub && <span className="block font-normal text-faint">{sub}</span>}
+      </span>
+      {active && <Arrow className="mt-px h-3.5 w-3.5 shrink-0 text-accent" aria-label={active === 'desc' ? 'по убыванию' : 'по возрастанию'} />}
+      <ChevronDown className={`mt-px h-3.5 w-3.5 shrink-0 text-faint transition-transform group-hover:text-muted ${open ? 'rotate-180' : ''}`} aria-hidden />
+    </button>
+  )
   return (
     <Cell
       className={`${className} ${active ? 'bg-soft shadow-[inset_0_-2px_0_rgb(var(--accent))]' : ''}`}
@@ -209,23 +234,18 @@ export function SortTh({
       rowSpan={as === 'th' ? rowSpan : undefined}
       {...attrs}
     >
-      <button
-        ref={button}
-        type="button"
-        onClick={() => (open ? close() : place())}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className={`group inline-flex w-full items-start gap-1 font-[inherit] hover:text-fg ${justify} ${active ? 'text-fg' : ''}`}
-        data-testid={key}
-        data-sort={active ?? undefined}
-      >
-        <span className="min-w-0">
-          <span className="block">{children}</span>
-          {sub && <span className="block font-normal text-faint">{sub}</span>}
-        </span>
-        {active && <Arrow className="mt-px h-3.5 w-3.5 shrink-0 text-accent" aria-label={active === 'desc' ? 'по убыванию' : 'по возрастанию'} />}
-        <ChevronDown className={`mt-px h-3.5 w-3.5 shrink-0 text-faint transition-transform group-hover:text-muted ${open ? 'rotate-180' : ''}`} aria-hidden />
-      </button>
+      {help ? (
+        <div className={`flex items-start gap-1 ${justify}`}>
+          {sortButton}
+          <span className="mt-px shrink-0">
+            <HelpTip label={helpLabel ?? 'Что в колонке'} testid={`${key}-help`}>
+              {help}
+            </HelpTip>
+          </span>
+        </div>
+      ) : (
+        sortButton
+      )}
       {open &&
         createPortal(
           <div

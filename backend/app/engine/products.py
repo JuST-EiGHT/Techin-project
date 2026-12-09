@@ -21,7 +21,7 @@ _INDEX_ALIASES = {"SUPER": "super", "GREEN": "green", "YELLOW": "yellow", "RED":
 NEGATIVE, LOW_STOCK, CRITICAL_STOCK, IN_PROMO, NO_COST = "negative", "low_stock", "critical_stock", "in_promo", "no_cost"
 FILTERS = (NEGATIVE, LOW_STOCK, CRITICAL_STOCK, IN_PROMO, NO_COST)
 
-SORTS = ("offer_id", "name", "price", "min_price", "commission", "cost", "stock", "days", "margin", "index", "promo",
+SORTS = ("offer_id", "name", "price", "customer_price", "min_price", "commission", "cost", "stock", "days", "margin", "index", "promo",
          "last_sale", "sold", "revenue", "profit")
 
 # Индикаторы проблем строки (10.13): значок с подсказкой у товара
@@ -119,6 +119,7 @@ _SORT_KEYS: dict[str, Callable[[dict], Any]] = {
     "offer_id": lambda r: r["offer_id"].lower(),
     "name": lambda r: normalize(r["name"]) if r["name"] else None,
     "price": lambda r: r["price"],
+    "customer_price": lambda r: r.get("customer_price"),
     "min_price": lambda r: r["min_price"],
     "commission": lambda r: r["commission_pct"],
     "cost": lambda r: r["cost_price"],

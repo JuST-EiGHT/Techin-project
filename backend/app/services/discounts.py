@@ -59,7 +59,7 @@ from app.models.discount import (
 )
 from app.models.product import Product
 from app.schemas.sync import utc
-from app.services import audit, price_safety, pricing
+from app.services import audit, customer_price, price_safety, pricing
 from app.services.stocks import latest_stocks
 from app.services.sync.parsing import to_id
 from app.services.user_settings import discount_rule_margin, get_settings, low_margin
@@ -183,6 +183,7 @@ def row(t: DiscountTask, ctx: Context, last_decision: DiscountDecision | None = 
         "requested_price": t.requested_price, "requested_discount_pct": t.requested_discount_pct,
         "discount_pct": engine.discount_pct(c.price, t.requested_price),
         "requested_quantity": qty, "price": c.price, "original_price": t.original_price,
+        **(ctx.pricing.customer_fields(product.id) if product else customer_price.EMPTY),
         "min_auto_price": t.min_auto_price, "breakeven_price": c.breakeven, "target_price": c.target,
         "margin": c.margin, "unit_profit": c.unit_profit,
         "total_profit": None if c.unit_profit is None or not qty else _q(c.unit_profit * qty),
@@ -248,6 +249,7 @@ def _in_period(r: dict, date_from, date_to) -> bool:
 SORTS = {
     "created_at": lambda r: r["created_at"] or r["first_seen_at"], "end_at": lambda r: r["end_at"],
     "requested_price": lambda r: r["requested_price"], "price": lambda r: r["price"],
+    "customer_price": lambda r: r["customer_price"],
     "discount_pct": lambda r: r["discount_pct"], "breakeven_price": lambda r: r["breakeven_price"],
     "margin": lambda r: r["margin"], "unit_profit": lambda r: r["unit_profit"],
     "total_profit": lambda r: r["total_profit"], "stock": lambda r: r["stock"],

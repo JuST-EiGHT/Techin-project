@@ -13,6 +13,8 @@ COLUMNS = [
     Col("SKU Ozon", 14),
     Col("Название", 40),
     Col("Ваша цена, ₽", 13, "money"),
+    Col("Цена для покупателя, ₽", 14, "money"),
+    Col("СПП, %", 8, "int"),
     Col("Цена в акции / цена входа, ₽", 16, "money"),
     Col("Скидка, %", 10, "number"),
     Col("Мин. для участия, ₽", 14, "money"),
@@ -47,7 +49,8 @@ def promotion_xlsx(data: PromotionProductsResponse, today: date) -> bytes:
     rows = [
         [
             ("участвует, авто" if r.added_automatically else "участвует") if r.is_active else "кандидат",
-            r.product.offer_id, r.product.ozon_sku, r.product.name, r.price, _price(r), r.discount_pct,
+            r.product.offer_id, r.product.ozon_sku, r.product.name, r.price, r.customer_price, r.spp_pct, _price(r),
+            r.discount_pct,
             r.breakeven_price, r.target_price, r.min_price, r.stock_on_hand, r.margin_in_promo, r.unit_profit,
             r.whole_stock_profit, "да" if r.below_breakeven else "", _others(r),
         ]
@@ -58,6 +61,8 @@ def promotion_xlsx(data: PromotionProductsResponse, today: date) -> bytes:
         f"Акция «{p.title}»",
         f"Период: {period or 'не указан'}. Выгрузка {today:%d.%m.%Y}.",
         "Ваша цена — цена товара в Ozon без акции.",
+        "Цена для покупателя — цена на сайте Ozon сейчас, со скидкой за счёт Ozon и акциями; СПП — эта скидка в % от "
+        "вашей цены. Только для сведения: маржа и прибыль — от цены в акции.",
         "Цена в акции — по ней товар продаётся во время акции; от неё считаются комиссия, логистика, маржа и прибыль. "
         "У кандидата — цена входа: максимальная цена, по которой Ozon примет товар в акцию.",
         "Мин. для участия — цена без прибыли и без убытка (себестоимость, комиссия, логистика, реклама, доп. расходы, "

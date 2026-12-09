@@ -7,10 +7,11 @@ import { useEffect, useRef, useState } from 'react'
 
 import { FormError } from '@/components/AuthForm'
 import { CopyText } from '@/components/copy'
+import { CUSTOMER_PRICE_LABEL, CustomerPrice, CustomerPriceHelp, HELP_LABEL } from '@/components/customer-price'
 import { Modal } from '@/components/planning/ui'
 import { pctText, rub } from '@/components/reports'
 import { SortTh, type SortDir } from '@/components/table'
-import { Badge, EmptyState, Panel, Skeleton, Sub, buttonClass } from '@/components/ui'
+import { Badge, EmptyState, HelpTip, Panel, Skeleton, Sub, buttonClass } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import {
   MARK_TONE,
@@ -56,22 +57,31 @@ export function DiscountsTable({
   const head = (
     key: string,
     label: React.ReactNode,
-    opts: { align?: 'right'; kind?: 'number' | 'text' | 'date'; sub?: React.ReactNode; first?: boolean } = {},
+    opts: { align?: 'right'; kind?: 'number' | 'text' | 'date'; sub?: React.ReactNode; first?: boolean; help?: React.ReactNode } = {},
   ) => {
     const pad = `py-3 pr-3 font-medium ${opts.first ? 'pl-5' : 'pl-3'}`
     return sortable ? (
-      <SortTh {...th(key)} align={opts.align} kind={opts.kind ?? 'number'} sub={opts.sub} className={pad}>
+      <SortTh {...th(key)} align={opts.align} kind={opts.kind ?? 'number'} sub={opts.sub} help={opts.help} helpLabel={HELP_LABEL} className={pad}>
         {label}
       </SortTh>
     ) : (
-      <th className={`${pad} ${opts.align === 'right' ? 'text-right' : ''}`}>{label}</th>
+      <th className={`${pad} ${opts.align === 'right' ? 'text-right' : ''}`}>
+        {opts.help ? (
+          <span className="inline-flex items-center gap-1">
+            {label}
+            <HelpTip label={HELP_LABEL}>{opts.help}</HelpTip>
+          </span>
+        ) : (
+          label
+        )}
+      </th>
     )
   }
   const choosable = rows.filter((r) => r.can_decide)
   const allOn = selected !== undefined && choosable.length > 0 && choosable.every((r) => selected.has(r.id))
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[54rem] text-[13px]" data-testid="discounts-table">
+      <table className="w-full min-w-[60rem] text-[13px]" data-testid="discounts-table">
         <thead className="bg-soft/60 text-left text-xs text-muted">
           <tr>
             {onSelect && (
@@ -89,6 +99,7 @@ export function DiscountsTable({
             )}
             {head('offer_id', 'Товар', { kind: 'text', first: !onSelect })}
             {head('price', 'Ваша цена', { align: 'right' })}
+            {head('customer_price', CUSTOMER_PRICE_LABEL, { align: 'right', help: <CustomerPriceHelp /> })}
             {head('requested_price', 'Просят', { align: 'right' })}
             {head('breakeven_price', 'Мин. для участия', { align: 'right' })}
             {head('margin', 'Маржа', { align: 'right', sub: 'при их цене' })}
@@ -153,6 +164,9 @@ export function DiscountsTable({
               <td className="whitespace-nowrap px-3 py-3 text-right align-top tabular-nums">
                 {rub(r.price)}
                 {r.min_auto_price && <Sub>мин. в Ozon {rub(r.min_auto_price)}</Sub>}
+              </td>
+              <td className="whitespace-nowrap px-3 py-3 text-right align-top tabular-nums" data-testid="discount-customer-price">
+                <CustomerPrice r={r} />
               </td>
               <td className="whitespace-nowrap px-3 py-3 text-right align-top font-medium tabular-nums" data-testid="discount-requested">
                 {rub(r.requested_price)}
