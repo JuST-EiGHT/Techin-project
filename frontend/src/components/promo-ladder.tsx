@@ -28,9 +28,21 @@ const FIELDS: { key: keyof LadderSettings; label: string; unit: string; hint: st
   },
   {
     key: 'step_pct',
-    label: 'Шаг между ступенями',
+    label: 'Шаг между ступенями: не меньше',
     unit: '%',
-    hint: 'Каждая усиливающая акция — ниже предыдущей хотя бы на столько, даже если Ozon разрешает выше.',
+    hint: 'Каждая усиливающая акция — ниже предыдущей хотя бы на столько, даже если Ozon разрешает выше. 1 % при цене 1 800 ₽ — 18 ₽.',
+  },
+  {
+    key: 'step_max_pct',
+    label: 'Шаг между ступенями: не больше',
+    unit: '%',
+    hint: 'Если Ozon в акции разрешает только цену ниже или своя цена опускает сильнее, у ступени будет предупреждение о перепаде.',
+  },
+  {
+    key: 'hold_days',
+    label: 'Сколько дней держится ступень',
+    unit: 'дн.',
+    hint: 'Покупатель видит самую низкую цену из акций, поэтому следующая, более дешёвая акция входит не раньше, чем предыдущая продержится столько дней. Короткая акция держится, сколько идёт.',
   },
   {
     key: 'raise_target_pct',
@@ -67,7 +79,7 @@ export function LadderSettingsForm({ onSaved, testid = 'ladder-settings' }: { on
     setError(null)
     setSaved(false)
     try {
-      const body = Object.fromEntries(FIELDS.map((f) => [f.key, f.key === 'raise_every_days' ? Number(values[f.key]) : values[f.key].replace(',', '.')]))
+      const body = Object.fromEntries(FIELDS.map((f) => [f.key, f.unit === 'дн.' ? Number(values[f.key]) : values[f.key].replace(',', '.')]))
       const r = await api.put<LadderSettings>('/promo-ladder/settings', body)
       setSaved(true)
       onSaved?.(r.data)

@@ -470,3 +470,28 @@ async def test_ozon_added_product_to_plan_action_makes_plan_stale(sessions, clie
     plan = await get_plan(client, tokens, env)
     assert any("«Скидка дня», участие: было не участвует, стало участвует" in s for s in plan["stale"])
     # а вход по плану (по цене ступени) план не «старит» — см. test_preview_then_apply_exactly_once
+
+
+async def test_early_join_warns_not_blocks(sessions, client, tokens, ozon):
+    """Правка 09.12: якорь и усиливающая идут внахлёст и уже начались — вход в усиливающую по лесенке через 3 дня.
+    «Можно отправить» его не считает, но отправить раньше можно: предпросмотр предупреждает, что лесенка сократится."""
+    ozon.actions[A] |= {"date_start": iso(-2), "date_end": iso(8), "freeze_date": ""}
+    ozon.actions[B] |= {"date_start": iso(-1), "date_end": iso(6)}
+    env = await ready(sessions, client, tokens, ozon)
+    plan = await save(client, tokens, env, [A, B])
+    steps, todo = by_promo(plan, env), todo_of(plan, env)
+    assert steps[A]["enter_day"] == today_msk().isoformat()
+    assert steps[B]["enter_day"] == (today_msk() + timedelta(days=3)).isoformat() == steps[B]["send_from"]
+    assert todo[("join", A)]["ready"] and not todo[("join", B)]["ready"] and todo[("join", B)]["enter_from"]
+    # цена B (500) — цена покупателя с дня ступени, а не с начала акции
+    assert steps[B]["visible"][0]["start"] == (today_msk() + timedelta(days=3)).isoformat()
+
+    pv = await preview(client, tokens, env, [(2001, "join", B)])
+    [item] = pv["items"]
+    assert item["status"] == "preview" and item["errors"] == [], item
+    early = next(w for w in item["warnings"] if w.startswith("Рано"))
+    assert f"входить с {today_msk() + timedelta(days=3):%d.%m}" in early and "не успеют продержаться" in early
+    assert f"увидит 500 ₽ уже с {today_msk():%d.%m}" in early  # B уже идёт — цена сразу, с сегодня
+    title_a = steps[A]["title"]
+    assert f"(«{title_a}» " in early and early.count("«") == 1, early  # только якорь этого цикла
+    assert ozon.writes == []

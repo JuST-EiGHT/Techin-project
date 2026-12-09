@@ -15,6 +15,8 @@ class LadderSettings(BaseModel):
     raise_target_pct: Decimal  # защитный подъём: запас над целевой, %
     raise_step_pct: Decimal  # шаг подъёма, %
     raise_every_days: int  # интервал подъёма, дней
+    step_max_pct: Decimal  # шаг между ступенями — не больше, % (больше — предупреждение)
+    hold_days: int  # сколько дней держится ступень, прежде чем входить в следующую
 
 
 class LadderSettingsIn(BaseModel):
@@ -23,6 +25,8 @@ class LadderSettingsIn(BaseModel):
     raise_target_pct: Decimal | None = Field(None, ge=0, le=100)
     raise_step_pct: Decimal | None = Field(None, ge=Decimal("0.5"), le=20)
     raise_every_days: int | None = Field(None, ge=1, le=30)
+    step_max_pct: Decimal | None = Field(None, ge=Decimal("0.5"), le=50)
+    hold_days: int | None = Field(None, ge=1, le=30)
 
 
 class ProductRef(BaseModel):
@@ -70,6 +74,11 @@ class PromoOut(BaseModel):
     terms: list[TermOut] = []  # все условия — для боковой панели
 
 
+class Span(BaseModel):
+    start: date
+    end: date
+
+
 class StepOut(BaseModel):
     promotion_id: uuid.UUID
     title: str
@@ -97,6 +106,12 @@ class StepOut(BaseModel):
     whole_stock_profit: Decimal | None
     warnings: list[str]
     highlights: list[TermOut] = []  # 2–3 главных условия акции (9.2a)
+    # очередь по времени (правка 09.12): с какого дня ступень — цена покупателя, с какого дня отправлять вход, до какого
+    # момента войти; когда её цена — цена покупателя (по ленте)
+    enter_day: date | None = None
+    send_from: date | None = None
+    enter_to: datetime | None = None
+    visible: list[Span] = []
 
 
 class TodoOut(BaseModel):
@@ -110,6 +125,9 @@ class TodoOut(BaseModel):
     deadline: datetime | None
     best_before: datetime | None
     due_at: datetime | None
+    enter_day: date | None = None  # вход: с какого дня ступень — цена покупателя
+    enter_from: datetime | None = None  # вход: по лесенке не раньше (раньше — можно, с предупреждением)
+    visible: list[Span] = []  # когда цена этой акции — цена покупателя
     urgent: bool
     deep: bool
     step_no: int | None
