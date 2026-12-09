@@ -9,7 +9,12 @@ export type LadderSettings = {
   raise_target_pct: string
   raise_step_pct: string
   raise_every_days: number
+  step_max_pct: string // шаг больше — предупреждение
+  hold_days: number // сколько дней держится ступень, прежде чем входить в следующую
 }
+
+/** Дни, когда цена акции — цена покупателя (по ленте). */
+export type Span = { start: string; end: string }
 
 export type ProductRef = { id: string; offer_id: string; name: string | null; ozon_sku: number | null }
 
@@ -40,7 +45,7 @@ export type LadderPromo = {
   terms: PromoTerm[] // все условия — в боковой панели
 }
 
-export type StepStatus = 'ok' | 'below_target' | 'forbidden' | 'frozen' | 'ended'
+export type StepStatus = 'ok' | 'below_target' | 'forbidden' | 'frozen' | 'ended' | 'no_fit'
 export type Step = {
   promotion_id: string
   title: string
@@ -68,6 +73,12 @@ export type Step = {
   whole_stock_profit: string | null
   warnings: string[]
   highlights: PromoTerm[] // 2–3 главных условия акции (9.2a)
+  // очередь по времени (правка 09.12): с какого дня ступень — цена покупателя, с какого дня отправлять вход, до какого
+  // момента войти; когда её цена — цена покупателя
+  enter_day: string | null
+  send_from: string | null
+  enter_to: string | null
+  visible: Span[]
 }
 
 export type TodoKind = 'join' | 'update' | 'leave' | 'cabinet' | 'wait' | 'raise'
@@ -82,6 +93,9 @@ export type Todo = {
   deadline: string | null
   best_before: string | null
   due_at: string | null
+  enter_day: string | null // вход: с какого дня ступень — цена покупателя
+  enter_from: string | null // вход: по лесенке не раньше (раньше — можно, с предупреждением)
+  visible: Span[] // когда цена этой акции — цена покупателя
   urgent: boolean
   deep: boolean
   step_no: number | null
@@ -184,6 +198,7 @@ export const STEP_STATUS: Record<StepStatus, { label: string; tone: 'ok' | 'warn
   forbidden: { label: 'нельзя', tone: 'bad' },
   frozen: { label: 'заморожена', tone: 'muted' },
   ended: { label: 'закончилась', tone: 'muted' },
+  no_fit: { label: 'не помещается', tone: 'warn' },
 }
 
 /** Какой порог задал цену ступени (docs/PROMO_LADDER.md, п. 4). */
@@ -222,6 +237,10 @@ export const fmtMsk = (iso: string | null) =>
 /** «05.12» по Москве. */
 export const fmtDayMsk = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Moscow' }) : '—'
+
+/** Отрезки дней: «13.12–15.12, 25.12–12.01». */
+export const spansText = (spans: Span[]) =>
+  spans.map((g) => (g.start === g.end ? fmtIsoDay(g.start) : `${fmtIsoDay(g.start)}–${fmtIsoDay(g.end)}`)).join(', ')
 
 /** «2026-12-05» → «05.12». */
 export const fmtIsoDay = (d: string) => d.split('-').reverse().slice(0, 2).join('.')

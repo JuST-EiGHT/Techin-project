@@ -73,7 +73,9 @@ TABS = ("due", "active", "can_start", "stale", "raise", "all")
 SETTING_FIELDS = {  # поле лесенки → столбец user_settings
     "anchor_pct": "ladder_anchor_pct", "step_pct": "ladder_step_pct", "raise_target_pct": "ladder_raise_target_pct",
     "raise_step_pct": "ladder_raise_step_pct", "raise_every_days": "ladder_raise_every_days",
+    "step_max_pct": "ladder_step_max_pct", "hold_days": "ladder_hold_days",
 }
+INT_FIELDS = {"raise_every_days", "hold_days"}
 KIND_TITLES = {lad.JOIN: "Вход в акцию", lad.UPDATE: "Цена в акции", lad.LEAVE: "Выход из акции",
                lad.RAISE: "Подъём цены без скидок"}
 
@@ -100,12 +102,16 @@ def settings_of(s: UserSettings) -> lad.Settings:
         raise_target_pct=_dec(s.ladder_raise_target_pct, d.raise_target_pct),
         raise_step_pct=_dec(s.ladder_raise_step_pct, d.raise_step_pct),
         raise_every_days=s.ladder_raise_every_days or d.raise_every_days,
+        step_max_pct=_dec(s.ladder_step_max_pct, d.step_max_pct), hold_days=s.ladder_hold_days or d.hold_days,
     )
 
 
 def settings_dict(s: lad.Settings) -> dict:
-    return {"anchor_pct": s.anchor_pct, "step_pct": s.step_pct, "raise_target_pct": s.raise_target_pct,
-            "raise_step_pct": s.raise_step_pct, "raise_every_days": s.raise_every_days}
+    return {key: getattr(s, key) for key in SETTING_FIELDS}
+
+
+def _typed(key: str, v) -> Decimal | int:
+    return int(v) if key in INT_FIELDS else Decimal(str(v))
 
 
 async def update_settings(db: AsyncSession, user_id: uuid.UUID, changes: dict) -> lad.Settings:
@@ -114,7 +120,7 @@ async def update_settings(db: AsyncSession, user_id: uuid.UUID, changes: dict) -
         current = defaults(user_id)
         db.add(current)
     merged = settings_dict(settings_of(current)) | {k: v for k, v in changes.items() if v is not None}
-    check = lad.Settings(**{k: (Decimal(str(v)) if k != "raise_every_days" else int(v)) for k, v in merged.items()})
+    check = lad.Settings(**{k: _typed(k, v) for k, v in merged.items()})
     if (err := check.error()) is not None:
         raise LadderError(400, err)
     for key, column in SETTING_FIELDS.items():
@@ -155,6 +161,7 @@ def to_promo(promo: Promotion, row: PromotionProduct) -> lad.Promo:
         freeze=utc(promo.freeze_date), max_price=positive(row.max_action_price), participating=row.is_active,
         current_price=positive(row.action_price) if row.is_active else None, whole_stock=promo.whole_stock,
         boosting=is_boosting(promo.title, promo.action_type),
+        since=utc(row.first_seen_at) if row.is_active else None,
     )
 
 
@@ -325,8 +332,7 @@ def staleness(data: ProductData, steps: list[lad.Step], s: lad.Settings, now: da
         title = ((v.basis.get("promos") or {}).get(k) or {}).get("title") or "акция"
         if not any(title in line for line in out):
             out.append(f"«{title}»: товара больше нет среди участников и кандидатов этой акции.")
-    if settings_dict(s) != {k: (Decimal(str(x)) if k != "raise_every_days" else int(x))
-                            for k, x in (v.settings or {}).items() if k in SETTING_FIELDS}:
+    if settings_dict(s) != {k: _typed(k, x) for k, x in (v.settings or {}).items() if k in SETTING_FIELDS}:
         out.append("Изменились настройки лесенки.")
     now_prices = {st.promo.key: st.price for st in steps}
     for st in data.saved_steps:
@@ -469,6 +475,25 @@ async def overview(db: AsyncSession, user_id: uuid.UUID, tab: str = "all", searc
     return {"tab": tab, "counts": counts, "items": shown, "settings": ctx.settings}
 
 
+def early_warning(plan: Plan, todo: lad.Todo, now: datetime) -> str:
+    """Вход раньше дня ступени: покупатель сразу увидит её цену, ступени дороже не успеют продержаться."""
+    today = now.astimezone(lad.MSK).date()
+    own = next((st for st in plan.steps if st.promo.key == todo.key), None)
+    start = own.promo.start.astimezone(lad.MSK).date() if own and own.promo.start else today
+    early = max(today, start)  # с этого дня покупатель увидит цену, если войти сейчас
+    # ступени дороже, которые стоят в очереди раньше и чьи дни ранний вход перекроет (не следующий цикл)
+    skipped = [st for st in plan.steps if st.usable and st.price is not None and todo.price is not None
+               and st.price > todo.price and st.promo.key != todo.key
+               and st.enter_day is not None and todo.enter_day is not None and st.enter_day < todo.enter_day
+               and st.hold_until is not None and st.hold_until > early]
+    text = (f"Рано: по лесенке входить с {todo.enter_from.astimezone(lad.MSK):%d.%m}. Если войти сейчас, покупатель "
+            f"увидит {lad.rub(todo.price)} уже с {early:%d.%m}")
+    if skipped:
+        text += (", и ступени дороже (" + ", ".join(f"«{st.promo.title}» {lad.rub(st.price)}" for st in skipped)
+                 + ") не успеют продержаться")
+    return text + "."
+
+
 # ── отправка ──
 @dataclass(frozen=True)
 class Item:
@@ -602,8 +627,10 @@ async def _preview_one(db: AsyncSession, client: OzonClient, user_id: uuid.UUID,
 
     if todo is None or not todo.sendable:
         return block("Этого действия сейчас нет в «Что сделать» — обновите страницу: данные могли измениться.")
-    if not todo.ready(now):
+    if todo.due_at is not None and todo.due_at > now:
         return block(f"Следующий шаг подъёма — не раньше {todo.due_at.astimezone(lad.MSK):%d.%m %H:%M}.")
+    if todo.enter_from is not None and todo.enter_from > now:  # раньше очереди — можно, но лесенка сократится
+        warnings.append(early_warning(plan, todo, now))
     in_plan = key is not None and any(st.promo.key == key for st in plan.steps)
     if in_plan and data.version is None:
         return block("Сначала сохраните план лесенки — ступени отправляются по сохранённому плану.")
