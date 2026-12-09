@@ -110,12 +110,15 @@ class UserSettings(Base):
     # у каждого магазина; пусто — не задан, конструктор ссылок просит его указать
     traffic_utm_prefix: Mapped[str | None] = mapped_column(String(40))
     # лесенка акций (шаг 9.2, docs/PROMO_LADDER.md): запас якоря над целевой ценой, %, шаг между ступенями, %;
-    # защитный подъём цены без скидок — запас над целевой, %, шаг, %, интервал, дней. Пусто — 3, 3, 10, 3, 3
+    # защитный подъём цены без скидок — запас над целевой, %, шаг, %, интервал, дней. Пусто — 3, 1, 10, 3, 3
+    # (правка 09.12: шаг ступени — от 1 до 3 %, ступень держится 3 дня — ladder_step_max_pct, ladder_hold_days)
     ladder_anchor_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     ladder_step_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     ladder_raise_target_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     ladder_raise_step_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     ladder_raise_every_days: Mapped[int | None] = mapped_column(Integer)
+    ladder_step_max_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    ladder_hold_days: Mapped[int | None] = mapped_column(Integer)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )

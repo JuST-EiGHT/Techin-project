@@ -25,6 +25,7 @@ import {
   fmtDayMsk,
   fmtIsoDay,
   fmtMsk,
+  spansText,
   type ActionItem,
   type History,
   type Overview,
@@ -248,9 +249,18 @@ function OverviewLine({ r }: { r: OverviewRow }) {
   )
 }
 
+/** Вход в ступень, день которой ещё не наступил: отправить можно, но раньше очереди. */
+const isEarly = (t: Todo) => t.kind === 'join' && !t.ready && !!t.enter_from
+
 function whenText(t: Todo): string {
   if (t.kind === 'raise') return t.ready ? `шаг ${t.step_no} из ${t.steps_total} — можно сейчас` : `шаг ${t.step_no} из ${t.steps_total} — не раньше ${fmtMsk(t.due_at)}`
   const parts = []
+  if (t.kind === 'join') {
+    // очередь лесенки (правка 09.12): с какого дня входить — и до какого момента ещё можно
+    parts.push(`войти: ${t.enter_from ? `с ${fmtDayMsk(t.enter_from)}` : 'можно сейчас'}${t.deadline ? ` по ${fmtMsk(t.deadline)}` : ''}`)
+    if (t.best_before) parts.push(`начнётся сама ${fmtDayMsk(t.best_before)}`)
+    return parts.join(' · ')
+  }
   if (t.best_before) parts.push(`лучше до ${fmtMsk(t.best_before)}`)
   if (t.deadline) parts.push(`${t.kind === 'wait' ? 'до' : 'крайний срок'} ${fmtMsk(t.deadline)}`)
   return parts.join(' · ') || 'без срока'
@@ -335,11 +345,13 @@ function ProductLadder({ id, reload }: { id: string; reload: number }) {
   const key = (t: Todo) => `${t.kind}:${t.promotion_id ?? ''}`
   const planKeys = new Set(plan.steps.map((s) => s.promotion_id))
   const needsSave = dirty || !plan.has_ladder
-  const canPick = (t: Todo) => t.sendable && t.ready && !(t.promotion_id && planKeys.has(t.promotion_id) && (needsSave || plan.stale.length > 0))
+  // вход раньше дня ступени — можно (решение владельца 09.12): в предпросмотре — предупреждение, что лесенка сократится
+  const canPick = (t: Todo) =>
+    t.sendable && (t.ready || isEarly(t)) && !(t.promotion_id && planKeys.has(t.promotion_id) && (needsSave || plan.stale.length > 0))
 
   return (
     <div className="space-y-4" data-testid="ladder-product">
-      <BackLink href={LADDER_HREF} label="← Рекомендуемые акции" testid="ladder-back" />
+      <BackLink href={LADDER_HREF} label="Рекомендуемые акции" testid="ladder-back" />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold" data-testid="ladder-product-name">
@@ -463,7 +475,7 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
   return (
     <Panel
       title="Что сделать"
-      description="По сроку. Отправка — через проверку со свежими данными Ozon и подтверждение; каждое действие уходит один раз."
+      description={`По очереди лесенки: покупатель видит самую низкую цену из акций, поэтому следующая акция входит, когда предыдущая продержалась ${plan.settings.hold_days} дн. Отправка — через проверку со свежими данными Ozon и подтверждение; каждое действие уходит один раз.`}
       action={
         ready.length > 0 && (
           <Button
@@ -506,11 +518,18 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                     {t.urgent && <Badge tone="bad">срочно</Badge>}
                   </div>
                   <div className="mt-0.5 text-sm text-muted">{t.reason}</div>
-                  <div className="mt-0.5 text-xs text-muted">{whenText(t)}</div>
+                  <div className="mt-0.5 text-xs text-muted" data-testid="ladder-todo-when">
+                    {whenText(t)}
+                  </div>
+                  {t.kind === 'join' && t.visible.length > 0 && (
+                    <div className="mt-0.5 text-xs text-muted" data-testid="ladder-todo-visible">
+                      покупатель увидит {rub(t.price)}: {spansText(t.visible)}
+                    </div>
+                  )}
                 </div>
                 {ok && (
-                  <Button size="sm" onClick={() => send([t])} data-testid="ladder-todo-send">
-                    Отправить
+                  <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
+                    {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
                   </Button>
                 )}
               </li>
@@ -552,8 +571,10 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
       action={
         <HelpTip label="Как считаем цену ступени">
           Якорь (первая акция цикла) — целевая цена + запас, если Ozon разрешает; усиливающие акции (идут внутри дат якоря) —
-          ниже предыдущей ступени хотя бы на {Number(plan.settings.step_pct)} %. Цена в акции не выше цены входа Ozon и всегда
-          ниже цены без скидок; ниже нижней границы — нельзя.
+          ниже предыдущей ступени на {Number(plan.settings.step_pct)}–{Number(plan.settings.step_max_pct)} %. Цена в акции не выше
+          цены входа Ozon и всегда ниже цены без скидок; ниже нижней границы — нельзя. Покупатель видит самую низкую цену из
+          акций, поэтому ступени входят по очереди: следующая — когда предыдущая продержалась {plan.settings.hold_days} дн.
+          (короткая акция — сколько идёт). Не успеть войти до заморозки или конца акции — «не помещается».
         </HelpTip>
       }
       testid="ladder-steps"
@@ -650,6 +671,24 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
   )
 }
 
+/** Когда ступень: войти с … по … и когда её цена — цена покупателя (правка 09.12). */
+function StepWhen({ s }: { s: Step }) {
+  if (!s.enter_day) return null
+  return (
+    <div className="mt-1 space-y-0.5 text-xs text-muted" data-testid="ladder-step-when">
+      {s.participating ? (
+        <div>участвует с {fmtIsoDay(s.enter_day)}</div>
+      ) : (
+        <div className="whitespace-nowrap">
+          войти: с {fmtIsoDay(s.send_from ?? s.enter_day)}
+          {s.enter_to && ` по ${fmtMsk(s.enter_to)}`}
+        </div>
+      )}
+      {s.visible.length > 0 && <div>цена покупателя: {spansText(s.visible)}</div>}
+    </div>
+  )
+}
+
 function StepLine({ s, plan, busy, onToggle, onPrice, onMove, onTerms }: {
   s: Step
   plan: Plan
@@ -681,6 +720,7 @@ function StepLine({ s, plan, busy, onToggle, onPrice, onMove, onTerms }: {
         <div className="whitespace-nowrap">
           {s.role === 'anchor' ? `Якорь цикла ${s.group}` : `Усиливающая · ступень ${s.position}`}
         </div>
+        <StepWhen s={s} />
         {s.role === 'booster' && group.length > 1 && (
           <div className="mt-1 flex gap-1">
             <Button size="sm" variant="ghost" disabled={busy || s.position === 2} onClick={() => onMove(s, -1)} aria-label="Раньше">

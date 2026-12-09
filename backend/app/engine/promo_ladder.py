@@ -7,6 +7,9 @@
 Решения владельца 01.12.2026:
 - якорь цикла — целевая цена + 3 %, если Ozon разрешает, иначе — сколько разрешает;
 - усиливающие — ниже предыдущей ступени хотя бы на 3 %, но не ниже нижней границы (маржа «низкой маржи»);
+- правка 09.12.2026: шаг между ступенями — от 1 до 3 % (перепад 20–60 ₽ при цене около 1 800 ₽); ступени входят по
+  очереди — следующая не раньше, чем предыдущая продержится 3 дня (меньше — если её акция кончается раньше), иначе
+  покупатель сразу видит самую низкую цену и лесенка складывается в одну ступень;
 - цена в акции всегда ниже цены без скидок; покупатель видит самую низкую цену из акций, где участвует товар;
 - цикл кончается вместе с группой «якорь + усиливающие» или когда не осталось акций с маржой не ниже целевой — глубокие
   акции поднимаются до целевой, если Ozon разрешает, иначе из них выходят;
@@ -14,7 +17,7 @@
   зачёркнутой, если она окажется не выше новой цены.
 """
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 MSK = timezone(timedelta(hours=3))
@@ -28,7 +31,7 @@ MAX_DAYS = 92  # лента — не дальше трёх месяцев
 # роль ступени
 ANCHOR, BOOSTER = "anchor", "booster"
 # статус ступени
-OK, BELOW_TARGET, FORBIDDEN, FROZEN, ENDED = "ok", "below_target", "forbidden", "frozen", "ended"
+OK, BELOW_TARGET, FORBIDDEN, FROZEN, ENDED, NO_FIT = "ok", "below_target", "forbidden", "frozen", "ended", "no_fit"
 USABLE = (OK, BELOW_TARGET)
 # какой порог задал цену ступени
 BY_ANCHOR, BY_STEP, BY_OZON, BY_BASE, BY_OWNER = "anchor_goal", "step", "ozon", "base", "owner"
@@ -69,10 +72,12 @@ class Settings:
     """Настройки лесенки магазина (docs/PROMO_LADDER.md, п. 1): запас якоря над целевой, шаг ступени, защитный подъём."""
 
     anchor_pct: Decimal = Decimal(3)
-    step_pct: Decimal = Decimal(3)
+    step_pct: Decimal = Decimal(1)  # шаг между ступенями: не меньше (правка 09.12: было 3 %)
     raise_target_pct: Decimal = Decimal(10)
     raise_step_pct: Decimal = Decimal(3)
     raise_every_days: int = 3
+    step_max_pct: Decimal = Decimal(3)  # шаг больше — предупреждение (перепад сделал Ozon или своя цена)
+    hold_days: int = 3  # сколько дней держится ступень, прежде чем входить в следующую
 
     def error(self) -> str | None:
         """Текст для пользователя, если настройки не подходят; иначе None."""
@@ -80,6 +85,10 @@ class Settings:
             return "Запас якоря над целевой ценой — от 0 до 50 %."
         if not Decimal("0.5") <= self.step_pct <= 50:
             return "Шаг между ступенями — от 0,5 до 50 %."
+        if not self.step_pct <= self.step_max_pct <= 50:
+            return "Наибольший шаг между ступенями — не меньше наименьшего и не больше 50 %."
+        if not 1 <= self.hold_days <= 30:
+            return "Сколько дней держится ступень — от 1 до 30."
         if not ZERO <= self.raise_target_pct <= 100:
             return "Запас защитного подъёма над целевой ценой — от 0 до 100 %."
         if not Decimal("0.5") <= self.raise_step_pct <= 20:
@@ -159,6 +168,7 @@ class Promo:
     current_price: Decimal | None = None  # цена в акции, если товар участвует
     whole_stock: bool = False
     boosting: bool = False  # «Эластичный» / «Максимальный бустинг» — выход только через кабинет (О8)
+    since: datetime | None = None  # участвует с (когда сервис впервые увидел участие)
 
     @property
     def start_day(self) -> date | None:
@@ -208,6 +218,12 @@ class Step:
     discount_pct: Decimal | None = None  # скидка от цены без скидок
     whole_stock_profit: Decimal | None = None
     warnings: list[str] = field(default_factory=list)
+    # очередь по времени (правка 09.12): с какого дня ступень — цена покупателя, с какого дня отправлять вход (раньше —
+    # если акция начнётся как раз в её день), до какого момента войти, до какого дня (не включая) она держится
+    enter_day: date | None = None
+    send_from: date | None = None
+    enter_to: datetime | None = None
+    hold_until: date | None = None
 
     @property
     def usable(self) -> bool:
@@ -263,9 +279,11 @@ def plan(
     owner = {c.key: c.price for c in choices if c.price is not None}
     base_cap = price - CENT if price is not None and price > 0 else None
     step_share = 1 - s.step_pct / HUNDRED
+    today = now.astimezone(MSK).date()
     out: list[Step] = []
     for g, members in enumerate(groups(chosen, choices), start=1):
         prev: Decimal | None = None
+        free = today  # с какого дня может стать ценой покупателя следующая ступень
         for pos, p in enumerate(members, start=1):
             role = ANCHOR if pos == 1 else BOOSTER
             goal = th.anchor if prev is None else _floor(prev * step_share)
@@ -283,15 +301,48 @@ def plan(
             mine = owner.get(p.key)
             value = mine if mine is not None else auto
             step = Step(p, g, role, pos, goal, upper, auto, mine, value, BY_OWNER if mine is not None else binding, OK)
-            _judge(step, prev, price, th, e, now, on_hand)
+            _judge(step, prev, price, th, e, s, now, on_hand)
+            _schedule(step, free, today, s, now)
             out.append(step)
             if step.usable or (p.participating and not p.ended(now) and step.price is not None):
                 prev = step.price
+                if step.hold_until is not None:
+                    free = max(free, step.hold_until)
     return out
 
 
-def _judge(step: Step, prev: Decimal | None, price: Decimal | None, th: Thresholds, e: Econ, now: datetime,
-           on_hand: int) -> None:
+def _schedule(step: Step, free: date, today: date, s: Settings, now: datetime) -> None:
+    """Очередь ступени (правка 09.12): цена покупателя — самая низкая из идущих акций, поэтому более дешёвая ступень
+    входит, только когда предыдущая продержалась hold_days (или её акция кончилась). Вход раньше начала акции безвреден,
+    если акция начнётся как раз в день ступени. Не успеть войти до заморозки или конца — «не помещается»."""
+    p = step.promo
+    if p.ended(now):
+        return
+    end_after = p.end_day + timedelta(days=1) if p.end_day is not None else None
+    hold = timedelta(days=s.hold_days)
+    if p.participating:  # уже вошли: ступень держится от дня, с которого участвует
+        seen = max(x for x in (p.since.astimezone(MSK).date() if p.since else today, p.start_day) if x is not None)
+        step.enter_day = seen
+        step.hold_until = min(x for x in (seen + hold, end_after) if x is not None)
+        return
+    if not step.usable:
+        return
+    day = max(today, p.start_day or today, free)
+    send = today if p.start_day is not None and p.start_day == day and day > today else day
+    deadline = p.freeze or p.end
+    if deadline is not None and max(now, datetime.combine(send, time(), MSK)) >= deadline:
+        step.status = NO_FIT
+        step.warnings.append(
+            f"Не помещается в лесенку: очередь этой ступени — с {day_text(day)} (каждая ступень держится "
+            f"{s.hold_days} дн.), а войти в акцию можно только до {deadline.astimezone(MSK):%d.%m %H:%M}. Поменяйте "
+            "порядок или уберите акцию из плана.")
+        return
+    step.enter_day, step.send_from, step.enter_to = day, send, deadline
+    step.hold_until = min(x for x in (day + hold, end_after) if x is not None)
+
+
+def _judge(step: Step, prev: Decimal | None, price: Decimal | None, th: Thresholds, e: Econ, s: Settings,
+           now: datetime, on_hand: int) -> None:
     p, w = step.promo, step.warnings
     if p.ended(now):
         step.status = ENDED
@@ -326,6 +377,13 @@ def _judge(step: Step, prev: Decimal | None, price: Decimal | None, th: Threshol
             w.append(f"Ниже целевой {rub(th.target)}: Ozon больше не даёт.")
     if step.owner_price is not None and prev is not None and step.owner_price >= prev:
         w.append(f"Своя цена не ниже предыдущей ступени ({rub(prev)}) — лесенки здесь не получится.")
+    elif prev is not None and step.status in USABLE and prev - value > _ceil(prev * s.step_max_pct / HUNDRED):
+        drop = prev - value
+        why = ("так задана своя цена" if step.owner_price is not None
+               else f"Ozon разрешает в этой акции не выше {rub(p.max_price)}" if step.binding == BY_OZON
+               else f"цена в акции должна быть ниже цены без скидок {rub(price)}")
+        w.append(f"Перепад с предыдущей ступени — {rub(drop)} ({_pct(_half(drop / prev * HUNDRED))}), больше шага "
+                 f"{_pct(s.step_max_pct)}: {why}.")
     step.margin, step.profit = e.margin(value), e.profit(value)
     if price:
         step.discount_pct = _half((price - value) / price * HUNDRED, Decimal("0.1"))
@@ -337,15 +395,41 @@ def recommend(
     promos: list[Promo], price: Decimal | None, th: Thresholds, e: Econ, s: Settings, now: datetime,
 ) -> list[Choice]:
     """Что сервис предлагает первым (п. 4): акции, где товар — кандидат, не закончились и не заморожены; группы по датам;
-    в план — ступени с ценой не ниже границы. Без ступени «нельзя» группы пересобираются заново."""
+    в план — ступени с ценой не ниже границы. Без ступени «нельзя» группы пересобираются заново.
+    Правка 09.12: ступень, которой не хватает места в очереди по дням (обычно короткая акция), сервис пробует поставить
+    раньше среди усиливающих — берёт место, где в план входит больше ступеней; не помещается нигде — не предлагает."""
     pool = [p for p in promos if not p.participating and not p.ended(now) and not p.frozen(now)]
-    for _ in range(len(pool) + 1):
-        steps = plan(pool, [Choice(p.key) for p in pool], price, th, e, s, now)
-        bad = {st.promo.key for st in steps if not st.usable}
-        if not bad:
+    order: dict[str, int] = {}
+
+    def calc(keys: list[Promo], places: dict[str, int]) -> list[Step]:
+        return plan(keys, [Choice(p.key, places.get(p.key)) for p in keys], price, th, e, s, now)
+
+    for _ in range(3 * len(pool) + 3):
+        steps = calc(pool, order)
+        bad = {st.promo.key for st in steps if not st.usable and st.status != NO_FIT}
+        if bad:
+            pool = [p for p in pool if p.key not in bad]
+            continue
+        misfit = next((st for st in steps if st.status == NO_FIT), None)
+        if misfit is None:
             break
-        pool = [p for p in pool if p.key not in bad]
-    return [Choice(st.promo.key) for st in plan(pool, [Choice(p.key) for p in pool], price, th, e, s, now)]
+        best: tuple[int, dict[str, int]] | None = None
+        if misfit.role == BOOSTER:
+            base = sum(st.usable for st in steps)
+            boosters = [st.promo.key for st in steps if st.group == misfit.group and st.role == BOOSTER]
+            for i in range(len(boosters)):
+                keys = [k for k in boosters if k != misfit.promo.key]
+                keys.insert(i, misfit.promo.key)
+                trial = order | {k: n for n, k in enumerate(keys, start=1)}
+                got = sum(st.usable for st in calc(pool, trial))
+                if got > base and (best is None or got > best[0]):
+                    best = (got, trial)
+        if best is not None:
+            order = best[1]
+        else:
+            pool = [p for p in pool if p.key != misfit.promo.key]
+            order = {k: v for k, v in order.items() if k != misfit.promo.key}
+    return [Choice(st.promo.key, order.get(st.promo.key)) for st in calc(pool, order)]
 
 
 # ── лента по дням (п. 5) ──
@@ -360,18 +444,19 @@ class Day:
     gap: bool  # внутри плана, а акций нет
 
 
-def projected(steps: list[Step], todo: list["Todo"], outside: list[Promo], now: datetime) -> dict[str, tuple[Promo, Decimal]]:
-    """Какие акции и по какой цене будут у товара, если сделать «Что сделать»: ступени плана — по их цене, акции не по
-    плану — поднятые или убранные; замороженные — как есть."""
-    out: dict[str, tuple[Promo, Decimal]] = {}
+def projected(steps: list[Step], todo: list["Todo"], outside: list[Promo], now: datetime
+              ) -> dict[str, tuple[Promo, Decimal, date | None]]:
+    """Какие акции, по какой цене и с какого дня будут у товара, если делать «Что сделать» в свой день: ступени плана —
+    по их цене с дня очереди, акции не по плану — поднятые или убранные; замороженные — как есть."""
+    out: dict[str, tuple[Promo, Decimal, date | None]] = {}
     for st in steps:
         p = st.promo
         if p.ended(now):
             continue
         if st.usable and st.price is not None:
-            out[p.key] = (p, st.price)
+            out[p.key] = (p, st.price, None if p.participating else st.enter_day)
         elif p.participating and p.current_price is not None:  # в плане, но ступень «нельзя» — как есть в Ozon
-            out[p.key] = (p, p.current_price)
+            out[p.key] = (p, p.current_price, None)
     plan_keys = {st.promo.key for st in steps}
     actions = {t.key: t for t in todo if t.key}
     for p in outside:
@@ -380,14 +465,15 @@ def projected(steps: list[Step], todo: list["Todo"], outside: list[Promo], now: 
         t = actions.get(p.key)
         if t is not None and t.kind == LEAVE:
             continue
-        out[p.key] = (p, t.price if t is not None and t.kind == UPDATE and t.price is not None else p.current_price)
+        out[p.key] = (p, t.price if t is not None and t.kind == UPDATE and t.price is not None else p.current_price,
+                      None)
     # ступень плана, которую надо поднять или убрать после конца цикла
     for key, t in actions.items():
         if key in out and key in plan_keys:
             if t.kind == LEAVE:
                 out.pop(key)
             elif t.kind == UPDATE and t.price is not None and t.deep:
-                out[key] = (out[key][0], t.price)
+                out[key] = (out[key][0], t.price, out[key][2])
     return out
 
 
@@ -399,17 +485,18 @@ def timeline(
     items = projected(steps, todo, outside, now)
     if not items:
         return []
-    last = max((p.end_day or today) for p, _ in items.values())
+    last = max((p.end_day or today) for p, _, _ in items.values())
     last = min(last, today + timedelta(days=MAX_DAYS - 1))
     anchors = {st.promo.key: st.price for st in steps if st.role == ANCHOR and st.usable}
     plan_keys = {st.promo.key for st in steps if st.usable}
-    plan_days = [p.span() for key, (p, _) in items.items() if key in plan_keys]
+    plan_days = [(max(p.span()[0], frm or date.min), p.span()[1]) for key, (p, _, frm) in items.items()
+                 if key in plan_keys]
     first_plan = min((max(a, today) for a, _ in plan_days), default=None)
     last_plan = max((b for _, b in plan_days), default=None)
     out = []
     d = today
     while d <= last:
-        live = [(v, key) for key, (p, v) in items.items() if p.active_on(d)]
+        live = [(v, key) for key, (p, v, frm) in items.items() if p.active_on(d) and (frm is None or d >= frm)]
         if live:
             value, lowest = min(live, key=lambda x: (x[0], x[1]))
         else:
@@ -435,6 +522,20 @@ class Segment:
     gap: bool
 
 
+def visible(days: list[Day]) -> dict[str, list[tuple[date, date]]]:
+    """Когда цена акции — цена покупателя: отрезки дней по акциям (у акции может быть несколько отрезков)."""
+    out: dict[str, list[tuple[date, date]]] = {}
+    for d in days:
+        if d.lowest is None:
+            continue
+        r = out.setdefault(d.lowest, [])
+        if r and r[-1][1] + timedelta(days=1) == d.day:
+            r[-1] = (r[-1][0], d.day)
+        else:
+            r.append((d.day, d.day))
+    return out
+
+
 def segments(days: list[Day]) -> list[Segment]:
     out: list[Segment] = []
     for d in days:
@@ -458,7 +559,9 @@ class Todo:
     old_price: Decimal | None = None  # подъём: новая зачёркнутая
     deadline: datetime | None = None  # крайний срок
     best_before: datetime | None = None  # лучше до (начало акции)
-    due_at: datetime | None = None  # подъём: не раньше
+    due_at: datetime | None = None  # подъём: не раньше (раньше нельзя)
+    enter_day: date | None = None  # вход: с какого дня ступень — цена покупателя (очередь лесенки)
+    enter_from: datetime | None = None  # вход: по лесенке — не раньше (раньше можно, с предупреждением)
     urgent: bool = False
     deep: bool = False  # акция ниже якоря / после конца цикла
     step_no: int | None = None  # подъём: шаг k из N
@@ -470,7 +573,7 @@ class Todo:
 
     def ready(self, now: datetime) -> bool:
         """Можно отправить сейчас: это действие, а у подъёма — подошёл день шага."""
-        return self.sendable and (self.due_at is None or self.due_at <= now)
+        return self.sendable and all(x is None or x <= now for x in (self.due_at, self.enter_from))
 
 
 @dataclass(frozen=True)
@@ -577,13 +680,15 @@ def todos(
         if not st.usable or st.price is None:
             continue
         if not p.participating:
-            deadline = p.freeze or p.end
-            best = p.start if p.start is not None and p.start > now else None
+            deadline = st.enter_to or p.freeze or p.end
+            later = st.send_from is not None and st.send_from > today
+            best = p.start if not later and p.start is not None and p.start > now else None
             role = "якорь" if st.role == ANCHOR else "усиливающая"
             out.append(Todo(JOIN, p.key, f"Войти в «{p.title}» по {rub(st.price)}",
                             f"Ступень {st.position} цикла {st.group} ({role}); маржа {_pct(st.margin)}.",
-                            price=st.price, deadline=deadline, best_before=best,
-                            urgent=_soon(deadline, now) or _soon(best, now)))
+                            price=st.price, deadline=deadline, best_before=best, enter_day=st.enter_day,
+                            enter_from=datetime.combine(st.send_from, time(), MSK) if later else None,
+                            urgent=not later and (_soon(deadline, now) or _soon(best, now))))
         elif p.current_price is not None and abs(p.current_price - st.price) >= CENT:
             if st.price > p.current_price and p.frozen(now):
                 continue  # поднять нельзя — предупреждение уже в ступени
@@ -624,8 +729,11 @@ def todos(
                             price=nxt.price, current=price, old_price=nxt.old_price, due_at=due, urgent=loss,
                             step_no=done + 1, steps_total=done + len(rest)))
 
+    # по дню, когда делать: вход — в день своей ступени (так список идёт по лесенке), подъём — в день шага, остальное — сейчас
     far = datetime.max.replace(tzinfo=UTC)
-    out.sort(key=lambda t: (not t.sendable, t.due_at or t.best_before or t.deadline or far))
+    out.sort(key=lambda t: (not t.sendable,
+                            t.due_at or (datetime.combine(t.enter_day, time(), MSK) if t.enter_day else now),
+                            t.deadline or far))
     return out
 
 

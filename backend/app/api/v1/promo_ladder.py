@@ -32,6 +32,7 @@ from app.schemas.promo_ladder import (
     PromoOut,
     SaveIn,
     SegmentOut,
+    Span,
     StepOut,
     TermOut,
     Thresholds,
@@ -60,11 +61,16 @@ def _uuid(key: str | None) -> uuid.UUID | None:
     return uuid.UUID(key) if key else None
 
 
-def _todo(t: lad.Todo, now: datetime) -> TodoOut:
+def _spans(seen: dict[str, list], key: str | None) -> list[Span]:
+    return [Span(start=a, end=b) for a, b in seen.get(key or "", [])]
+
+
+def _todo(t: lad.Todo, now: datetime, seen: dict[str, list] | None = None) -> TodoOut:
     return TodoOut(kind=t.kind, promotion_id=_uuid(t.key), title=t.title, reason=t.reason, price=t.price,
                    current=t.current, old_price=t.old_price, deadline=t.deadline, best_before=t.best_before,
-                   due_at=t.due_at, urgent=t.urgent, deep=t.deep, step_no=t.step_no, steps_total=t.steps_total,
-                   sendable=t.sendable, ready=t.ready(now))
+                   due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from,
+                   visible=_spans(seen or {}, t.key) if t.kind == lad.JOIN else [], urgent=t.urgent, deep=t.deep,
+                   step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now))
 
 
 def _settings(s: lad.Settings) -> LadderSettings:
@@ -79,6 +85,7 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
     live = [p.current_price for p in data.promos if p.participating and p.current_price is not None
             and not p.ended(now) and p.active_on(today)]
     econ = data.econ
+    seen = lad.visible(plan.days)  # когда цена акции — цена покупателя
     terms = {}  # условия акции с бустингом этого товара (9.2a)
     for k, (promo, row) in data.rows.items():
         items, top = promo_terms.of(promo, now, row)
@@ -107,9 +114,10 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
             auto_price=st.auto_price, owner_price=st.owner_price, price=st.price, binding=st.binding,
             status=st.status, margin=st.margin, profit=st.profit, discount_pct=st.discount_pct,
             whole_stock_profit=st.whole_stock_profit, warnings=st.warnings,
-            highlights=terms.get(st.promo.key, ([], []))[1],
+            highlights=terms.get(st.promo.key, ([], []))[1], enter_day=st.enter_day, send_from=st.send_from,
+            enter_to=st.enter_to, visible=_spans(seen, st.promo.key),
         ) for st in plan.steps],
-        todo=[_todo(t, now) for t in plan.todo],
+        todo=[_todo(t, now, seen) for t in plan.todo],
         timeline=[SegmentOut(start=g.start, end=g.end, price=g.price, promotions=[uuid.UUID(k) for k in g.keys],
                              lowest=_uuid(g.lowest), below_floor=g.below_floor, anchor_broken=g.anchor_broken,
                              gap=g.gap) for g in lad.segments(plan.days)],

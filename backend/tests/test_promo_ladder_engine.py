@@ -7,7 +7,7 @@ from app.engine import promo_ladder as lad
 
 MSK = lad.MSK
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=MSK)
-S = lad.Settings()
+S = lad.Settings(step_pct=D(3), hold_days=1)  # эталоны п. 10: шаг 3 %, ступени без очереди по дням (до правки 09.12)
 
 
 def day(d: int, m: int = 12, end: bool = False) -> datetime:
