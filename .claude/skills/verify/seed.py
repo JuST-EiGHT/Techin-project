@@ -15,7 +15,9 @@ from sqlalchemy import delete, select
 from app.db.session import AsyncSessionLocal
 from app.models.api_credential import ApiCredential
 from app.models.accrual import Accrual, AccrualDay
+from app.models.customer_price import CustomerPrice
 from app.models.product import Product, ProductPrice
+from app.models.promotion import Promotion, PromotionProduct
 from app.models.user import User
 from app.models.warehouse import ProductStock, Warehouse
 from app.services import sales
@@ -54,13 +56,28 @@ async def main() -> None:
             await db.flush()
             products.append(p)
             price = Decimal(random.randint(400, 4000))
-            db.add(ProductPrice(product_id=p.id, snapshot_at=now, price=price, min_price=price * Decimal("0.8"),
+            db.add(ProductPrice(product_id=p.id, snapshot_at=now - timedelta(days=60), price=price, min_price=price * Decimal("0.8"),
                                 old_price=price * 2, marketing_price=price * Decimal("0.95"), commission_pct=Decimal("19.5"),
                                 price_index=random.choice(["GREEN", "YELLOW", "RED", None])))
+            # цена для покупателя (шаг 4.3b): у каждого пятого — нет данных; у второго — выше вашей; у третьего — пропуск
+            if n % 5:
+                for k, ago in enumerate((40, 26, 12, 3)):
+                    value = price * Decimal(random.randint(40, 70)) / 100 if n != 1 else price * Decimal("1.05")
+                    db.add(CustomerPrice(product_id=p.id, snapshot_at=now - timedelta(days=ago, hours=k),
+                                         customer_price=None if (n == 2 and ago == 12) else value.quantize(Decimal("0.01")),
+                                         currency="RUB", price_limit=price, raw={}))
             for w in whs:
                 if random.random() < 0.7:
                     db.add(ProductStock(product_id=p.id, warehouse_id=w.id, snapshot_at=now, present=random.randint(0, 120),
                                         reserved=None, in_transit=random.choice([0, 0, 5, 12])))
+        promo = Promotion(user_id=user.id, ozon_action_id=7001, title="Распродажа недели", action_type="DISCOUNT",
+                          date_from=now - timedelta(days=3), date_to=now + timedelta(days=4), is_participating=True,
+                          synced_at=now)
+        db.add(promo)
+        await db.flush()
+        for n, p in enumerate(products[:8]):  # 4 участвуют, 4 можно добавить
+            db.add(PromotionProduct(promotion_id=promo.id, product_id=p.id, is_active=n < 4, first_seen_at=now, synced_at=now,
+                                    action_price=Decimal(300 + 50 * n), max_action_price=Decimal(320 + 50 * n)))
         await db.execute(delete(Accrual).where(Accrual.user_id == user.id))
         for d in range(120):
             day, k = today - timedelta(days=d + 1), 0
@@ -84,7 +101,7 @@ async def main() -> None:
         await db.commit()
         await sales.rebuild_all(db, user.id)
         await db.commit()
-    print("готово: 40 товаров, начисления за 120 дней")
+    print("готово: 40 товаров, начисления за 120 дней, цены для покупателя, акция")
 
 
 asyncio.run(main())

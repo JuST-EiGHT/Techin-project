@@ -1,6 +1,7 @@
 // Страница товаров (шаг 4.1): типы ответа /products и подписи — общие для таблицы и боковой панели. «Все товары» (10.13):
 // продажи, выручка и прибыль за период, индикаторы проблем, выбор товаров для групповых действий. «Статистика товара»
 // (10.14): ответ /products/{id}/stats.
+import type { CustomerPriceFields } from '@/components/customer-price'
 import type { ProductRow } from '@/components/products-pnl'
 import type { PriceHistoryItem } from '@/lib/pricing'
 import type { HistoryItem } from '@/lib/promotions'
@@ -18,7 +19,7 @@ export type ProductPromo = {
   date_to: string | null
 }
 
-export type ProductItem = {
+export type ProductItem = CustomerPriceFields & {
   id: string
   offer_id: string
   name: string | null
@@ -132,6 +133,7 @@ export const FILTER_LABEL: Record<QuickFilter, string> = {
 
 export type ColumnKey =
   | 'price'
+  | 'customer_price'
   | 'min_price'
   | 'sold'
   | 'revenue'
@@ -148,6 +150,7 @@ export type ColumnKey =
 /** Настраиваемые колонки: артикул и название видны всегда; first — порядок при первом нажатии на заголовок. */
 export const COLUMNS: { key: ColumnKey; label: string; hint: string; first: 'asc' | 'desc' }[] = [
   { key: 'price', label: 'Цена', hint: 'Ваша цена в Ozon', first: 'desc' },
+  { key: 'customer_price', label: 'Для покупателя', hint: 'Цена на сайте Ozon сейчас и СПП — скидка Ozon за свой счёт', first: 'desc' },
   { key: 'min_price', label: 'Мин. цена', hint: 'Минимальная цена в Ozon: ниже неё цена в акциях не опустится. Не задана — «—»', first: 'desc' },
   { key: 'sold', label: 'Продано', hint: 'Штук за выбранный период — по начислениям Ozon', first: 'desc' },
   { key: 'revenue', label: 'Выручка', hint: 'За выбранный период — строки «Сумма реализации» в начислениях', first: 'desc' },
@@ -227,12 +230,17 @@ export type ClusterStock = {
 }
 export type RiskLevel = 'critical' | 'low' | 'ok' | 'excess' | 'unknown'
 export type CostRecord = { cost_price: string; vat_multiplier: string | null; effective_from: string; note: string | null; source: string; created_at: string }
+/** По дням: ваша цена и цена для покупателя на конец дня; нет снимка — null (нет данных, не 0). */
+export type CustomerPriceDay = { date: string; price: string | null; customer_price: string | null; spp_pct: number | null; spp_higher: boolean }
+export type CustomerPriceBlock = { now: CustomerPriceFields; known: boolean; days: CustomerPriceDay[] }
+
 export type ProductStats = {
   detail: ProductDetail
   period: ProductsPage['period']
   pnl: ProductRow | null
   cost_basis: 'with_vat' | 'without_vat'
   prices: { levels: PriceLevel[]; missing: string[]; note: string }
+  customer_price: CustomerPriceBlock // шаг 4.3b: «Цена для покупателя» в «Юнит-экономике»
   clusters: ClusterStock[]
   supply_known: boolean
   risk: { level: RiskLevel; text: string }

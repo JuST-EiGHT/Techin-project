@@ -8,6 +8,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 
 import { FormError } from '@/components/AuthForm'
 import { CopyText, Copyable } from '@/components/copy'
+import { CustomerPrice, CustomerPriceHelp, HELP_LABEL } from '@/components/customer-price'
 import { BulkBar } from '@/components/products-bulk'
 import { Badge, fmtDay, pctText, rub } from '@/components/reports'
 import { SortTh as TableSortTh } from '@/components/table'
@@ -449,7 +450,16 @@ function Products() {
                         Товар
                       </SortTh>
                       {visible.map((col) => (
-                        <SortTh key={col.key} s={col.key} first={col.first} sort={sort} order={order} onSort={sortBy} title={col.hint}>
+                        <SortTh
+                          key={col.key}
+                          s={col.key}
+                          first={col.first}
+                          sort={sort}
+                          order={order}
+                          onSort={sortBy}
+                          title={col.key === 'customer_price' ? undefined : col.hint}
+                          help={col.key === 'customer_price' ? <CustomerPriceHelp /> : undefined}
+                        >
                           {col.label}
                         </SortTh>
                       ))}
@@ -566,6 +576,7 @@ function SortTh({
   onSort,
   left,
   title,
+  help,
   children,
 }: {
   s: Sort
@@ -575,10 +586,13 @@ function SortTh({
   onSort: (s: Sort, dir: 'asc' | 'desc' | null) => void
   left?: boolean
   title?: string
+  help?: React.ReactNode
   children: React.ReactNode
 }) {
   return (
     <TableSortTh
+      help={help}
+      helpLabel={HELP_LABEL}
       active={sort === s ? order : null}
       onSort={(dir) => onSort(s, dir)}
       resettable={s !== 'offer_id'}
@@ -605,6 +619,12 @@ function Cell({ col, r }: { col: ColumnKey; r: ProductItem }) {
         <td className={td}>
           {rub(r.price)}
           {r.old_price && <div className={`${sub} line-through`}>{rub(r.old_price)}</div>}
+        </td>
+      )
+    case 'customer_price':
+      return (
+        <td className={td}>
+          <CustomerPrice r={r} />
         </td>
       )
     case 'min_price':

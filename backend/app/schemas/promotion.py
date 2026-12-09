@@ -4,6 +4,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.customer_price import CustomerPriceFields
+
 WHOLE_STOCK_WARNING = (
     "С 6 октября 2026 года в этой акции участвует весь остаток товара — ограничить количество нельзя. "
     "По акционной цене может уйти весь сток."
@@ -81,7 +83,7 @@ class OtherPromotion(BaseModel):
     since: datetime | None = None  # с какого дня товар в той акции (первая синхронизация участия или вход через сервис)
 
 
-class PromotionProductResponse(BaseModel):
+class PromotionProductResponse(CustomerPriceFields):
     product: PromoProduct
     action_price: Decimal | None
     price: Decimal | None

@@ -1,12 +1,13 @@
 // Заявки покупателей на скидку (шаг 4.3a): типы ответов /discounts и подписи — страница, окно решения, блок на
 // странице товара.
 
+import type { CustomerPriceFields } from '@/components/customer-price'
 export type DiscountState = 'NEW' | 'APPROVED' | 'DECLINED' | 'EXPIRED'
 export type DiscountTab = 'new' | 'approved' | 'declined' | 'expired' | 'all'
 export type DiscountMark = 'loss' | 'below_ozon_min' | 'low_margin'
 export type DiscountMarkFilter = DiscountMark | 'rule_ok' | 'no_calc'
 
-export type DiscountRow = {
+export type DiscountRow = CustomerPriceFields & {
   id: string
   ozon_task_id: number
   sku: number | null

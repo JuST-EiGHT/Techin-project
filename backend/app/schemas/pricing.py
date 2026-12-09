@@ -4,6 +4,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, Field
 
+from app.schemas.customer_price import CustomerPriceFields
+
 
 class CalculateRequest(BaseModel):
     """Товар и свои значения для расчёта — не переданное берётся из данных Ozon, справочника и настроек.
@@ -165,7 +167,7 @@ class PricePromo(BaseModel):
     added_automatically: bool
 
 
-class PriceRow(BaseModel):
+class PriceRow(CustomerPriceFields):
     id: uuid.UUID
     offer_id: str
     name: str | None

@@ -4,6 +4,8 @@ from decimal import Decimal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.customer_price import CustomerPriceFields
+
 
 class ProductPromo(BaseModel):
     """Текущая акция, в которой товар участвует."""
@@ -16,7 +18,7 @@ class ProductPromo(BaseModel):
     date_to: datetime | None
 
 
-class ProductItem(BaseModel):
+class ProductItem(CustomerPriceFields):
     id: uuid.UUID
     offer_id: str
     name: str | None
@@ -201,12 +203,29 @@ class StockRisk(BaseModel):
     text: str
 
 
+class CustomerPriceDay(BaseModel):
+    date: date
+    price: Decimal | None  # ваша цена на конец дня; нет снимка — null
+    customer_price: Decimal | None  # цена для покупателя; нет данных — null (пунктир на графике), не 0
+    spp_pct: int | None
+    spp_higher: bool = False
+
+
+class CustomerPriceBlock(BaseModel):
+    """«Цена для покупателя» на странице товара (шаг 4.3b): сейчас и по дням за период."""
+
+    now: CustomerPriceFields
+    known: bool  # Ozon хоть раз присылал цену для покупателя по товару
+    days: list[CustomerPriceDay]
+
+
 class ProductStats(BaseModel):
     detail: ProductDetail
     period: ProductsPeriod
     pnl: "ProductRow | None"  # «Прибыль по товарам» за период; продаж не было или нет данных — null
     cost_basis: str  # with_vat | without_vat — как считается себестоимость в прибыли
     prices: PriceLevels
+    customer_price: CustomerPriceBlock
     clusters: list[ClusterStock]
     supply_known: bool  # отправления FBO хоть раз загружались — поставки по кластерам считаются
     risk: StockRisk

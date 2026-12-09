@@ -27,11 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import price_calculator as calc
 from app.engine.products import acquiring_pct, positive
+from app.models.customer_price import CustomerPrice
 from app.models.price_extras import ProductPriceExtras
 from app.models.product import Product, ProductPrice
 from app.models.promotion import Promotion, PromotionProduct
 from app.schemas.sync import utc
-from app.services import product_pnl
+from app.services import customer_price, product_pnl
 from app.services.costs import CostHistory, load_cost_history
 from app.services.pnl_service import PnLRequest
 from app.services.sync.finance import today_msk
@@ -161,6 +162,12 @@ class PricingContext:
     extras: dict[uuid.UUID, ProductPriceExtras] = field(default_factory=dict)  # свои расходы товаров
     facts: dict[str, Facts] = field(default_factory=dict)  # 4.2a: возвраты, хранение, реклама товара
     shop_facts: ShopFacts = field(default_factory=ShopFacts)
+    customer: dict[uuid.UUID, CustomerPrice] = field(default_factory=dict)  # 4.3b: цена для покупателя — для показа
+
+    def customer_fields(self, product_id: uuid.UUID) -> dict:
+        """Цена для покупателя и СПП от вашей цены (последний снимок цен) — только для показа, в расчёты не входит."""
+        snap = self.prices.get(product_id)
+        return customer_price.fields(positive(snap.price) if snap else None, self.customer.get(product_id))
 
     def logistics_for(self, offer_id: str) -> Logistics:
         return self.logistics.get(offer_id) or self.shop
@@ -371,7 +378,7 @@ async def load(db: AsyncSession, user_id: uuid.UUID, products: list[Product] | N
         default_vat=await supplier_vat_multiplier(db, user_id, today), history=await load_cost_history(db, user_id),
         prices=await latest_prices(db, [p.id for p in products]), logistics=by_offer, shop=shop,
         min_profit=min_profit(s), extra_pct=price_extra(s), for_all=price_all(s), extras=extras, facts=facts,
-        shop_facts=shop_facts,
+        shop_facts=shop_facts, customer=await customer_price.latest(db, [p.id for p in products]),
     )
 
 
@@ -480,7 +487,7 @@ def calculate(ctx: PricingContext, product: Product, ov: Overrides | None = None
 # ── таблица цен и подсказки ──
 BELOW_MIN, BELOW_TARGET, NO_DATA, PROMO_LOSS = "below_min", "below_target", "no_data", "promo_loss"
 FILTERS = (BELOW_MIN, BELOW_TARGET, NO_DATA, PROMO_LOSS)
-SORTS = ("offer_id", "price", "min_price", "target_price", "margin", "promo_margin", "gap")
+SORTS = ("offer_id", "price", "customer_price", "min_price", "target_price", "margin", "promo_margin", "gap")
 
 
 def table_row(ctx: PricingContext, product: Product, promos: list[tuple[PromotionProduct, Promotion]]) -> dict:
@@ -504,6 +511,7 @@ def table_row(ctx: PricingContext, product: Product, promos: list[tuple[Promotio
     return {
         "id": product.id, "offer_id": product.offer_id, "name": product.name, "ozon_sku": product.ozon_sku,
         "is_archived": product.is_archived, "price": price, "min_price": min_price, "target_price": target_price,
+        **ctx.customer_fields(product.id),
         "margin": margin, "unit_profit": profit,
         "below_min": price is not None and min_price is not None and price < min_price,
         "below_target": price is not None and target_price is not None and min_price is not None

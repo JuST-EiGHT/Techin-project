@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from app.schemas.customer_price import CustomerPriceFields
+
 
 class PriceProduct(BaseModel):
     id: uuid.UUID
@@ -116,7 +118,7 @@ class BulkPreviewRequest(BaseModel):
         return self
 
 
-class BulkPreviewItem(BaseModel):
+class BulkPreviewItem(CustomerPriceFields):
     preview_id: uuid.UUID
     product: PriceProduct
     group: str  # ok — применится, warn — с предупреждением, blocked — заблокировано

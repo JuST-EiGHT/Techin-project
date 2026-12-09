@@ -39,7 +39,7 @@ from app.schemas.promotion import (
 )
 from app.schemas.sync import utc
 from app.engine import promo_terms as pt
-from app.services import audit, pricing, promo_terms, promotion_results
+from app.services import audit, customer_price, pricing, promo_terms, promotion_results
 from app.services.promotion_export import promotion_xlsx
 from app.services import promotion_actions as actions
 from app.services.promotion_history import MAX_DAYS
@@ -161,7 +161,7 @@ def _terms(p: Promotion) -> dict:
 
 
 def _product_row(r: PromotionProduct, product: Product, on_hand: int, margin: Decimal | None, low: Decimal,
-                 prices: dict | None = None) -> dict:
+                 prices: dict | None = None, customer: dict | None = None) -> dict:
     discount = None
     if r.price and r.action_price is not None and r.price > 0:
         discount = ((r.price - r.action_price) / r.price * 100).quantize(Decimal("0.1"))
@@ -172,7 +172,7 @@ def _product_row(r: PromotionProduct, product: Product, on_hand: int, margin: De
         below_min_price=bool(r.min_price and r.action_price is not None and r.action_price < r.min_price),
         stock=r.stock, stock_on_hand=on_hand, is_active=r.is_active, added_automatically=r.added_automatically,
         add_mode=r.add_mode, margin_in_promo=margin, margin_level=margin_level(margin, low),
-        first_seen_at=utc(r.first_seen_at), **(prices or {}),
+        first_seen_at=utc(r.first_seen_at), **(prices or {}), **(customer or customer_price.EMPTY),
         current_boost=r.current_boost, min_boost=r.min_boost, max_boost=r.max_boost,
         price_min_elastic=r.price_min_elastic, price_max_elastic=r.price_max_elastic,
     )
@@ -233,10 +233,12 @@ async def auto_added(user: User = Depends(get_current_store), db: AsyncSession =
     rows = await _rows_by_promotion(db, list({p.id for _, _, p in found}))
     on_hand = await _on_hand(db, user.id)
     margin_of = await _margins(db, user.id)
+    customer = await customer_price.by_product(db, [product.id for _, product, _ in found])
     items = [
         AutoAddedItem(
             promotion=_promotion(promo, rows[promo.id], margin_of),
-            **_product_row(r, product, on_hand.get(product.id, 0), margin_of(r), margin_of.low),
+            **_product_row(r, product, on_hand.get(product.id, 0), margin_of(r), margin_of.low,
+                           customer=customer.get(product.id)),
         )
         for r, product, promo in found
     ]
@@ -326,11 +328,13 @@ async def _promotion_items(
     on_hand = await _on_hand(db, user.id)
     margin_of = await _margins(db, user.id)
     elsewhere = await _other_promotions(db, user.id, promo.id, [product.id for _, product in pairs])
+    customer = await customer_price.by_product(db, [product.id for _, product in pairs])
     items = [
         PromotionProductResponse(
             **_product_row(
                 r, product, on_hand.get(product.id, 0), margin_of(r), margin_of.low,
                 participation_prices(margin_of.params(product.id), promo_price(r), on_hand.get(product.id, 0), promo.whole_stock),
+                customer.get(product.id),
             ),
             other_promotions=_others(elsewhere.get(product.id, []), promo_price(r)),
         )

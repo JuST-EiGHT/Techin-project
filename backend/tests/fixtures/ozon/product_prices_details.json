@@ -1,0 +1,16 @@
+{
+  "prices": [
+    {
+      "sku": 900001001, "offer_id": "6001-2RS.C3.SRL.NAC.TH",
+      "customer_price": {"amount": "232.20", "currency": "RUB"},
+      "price": {"amount": "540.00", "currency": "RUB"},
+      "discount_percent": 0.57,
+      "price_indexes": [], "weight_index": null
+    },
+    {
+      "sku": 900001002, "offer_id": "ACB305523.NAC.JP",
+      "customer_price": {},
+      "price": {"amount": "2150.00", "currency": "RUB"}
+    }
+  ]
+}

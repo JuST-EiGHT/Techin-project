@@ -44,12 +44,23 @@ class FakeOzon:
         self.prices = load("product_prices")
         self.price_pages: dict[str, dict] | None = None  # cursor → ответ, для теста пагинации
         self.list_error: httpx.Response | None = None  # если задан — список товаров отвечает ошибкой
-        self.calls: dict[str, list[dict]] = {"list": [], "info": [], "prices": [], "tree": []}
+        self.calls: dict[str, list[dict]] = {"list": [], "info": [], "prices": [], "tree": [], "details": []}
+        self.details = load("product_prices_details")  # цена для покупателя (шаг 4.3b)
+        self.details_error: httpx.Response | None = None  # если задан — /v1/product/prices/details отвечает ошибкой
         self.tree = load("description_category_tree")  # справочник категорий (шаг 10.3)
         mock.post("/v1/description-category/tree").mock(side_effect=self._tree)
         mock.post("/v3/product/list").mock(side_effect=self._list)
         mock.post("/v3/product/info/list").mock(side_effect=self._info)
         mock.post("/v5/product/info/prices").mock(side_effect=self._prices)
+        mock.post("/v1/product/prices/details").mock(side_effect=self._details)
+
+    def _details(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        self.calls["details"].append(body)
+        if self.details_error is not None:
+            return self.details_error
+        skus = {int(x) for x in body["skus"]}  # SKU — строками int64, как в схеме Ozon
+        return httpx.Response(200, json={"prices": [p for p in self.details["prices"] if p["sku"] in skus]})
 
     def _tree(self, request: httpx.Request) -> httpx.Response:
         self.calls["tree"].append(json.loads(request.content))
