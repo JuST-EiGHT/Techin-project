@@ -35,6 +35,8 @@ OK, BELOW_TARGET, FORBIDDEN, FROZEN, ENDED, NO_FIT = "ok", "below_target", "forb
 USABLE = (OK, BELOW_TARGET)
 # какой порог задал цену ступени
 BY_ANCHOR, BY_STEP, BY_OZON, BY_BASE, BY_OWNER = "anchor_goal", "step", "ozon", "base", "owner"
+# правка 10.12.2026: ступень уже сделана (в т. ч. в кабинете Ozon) — цена как в Ozon; не сделанная — цена сохранённого плана
+BY_DONE, BY_PLAN = "done", "plan"
 # что сделать
 JOIN, UPDATE, LEAVE, CABINET, WAIT, RAISE = "join", "update", "leave", "cabinet", "wait", "raise"
 SENDABLE = (JOIN, UPDATE, LEAVE, RAISE)
@@ -166,6 +168,7 @@ class Promo:
     max_price: Decimal | None = None  # цена входа: максимальная цена для участия (О5)
     participating: bool = False
     current_price: Decimal | None = None  # цена в акции, если товар участвует
+    manual: bool = False  # участвует не по автодобавлению Ozon: вошли через сервис или сами в кабинете
     whole_stock: bool = False
     boosting: bool = False  # «Эластичный» / «Максимальный бустинг» — выход только через кабинет (О8)
     since: datetime | None = None  # участвует с (когда сервис впервые увидел участие)
@@ -271,9 +274,13 @@ def groups(promos: list[Promo], choices: list[Choice] | None = None) -> list[lis
 
 def plan(
     promos: list[Promo], choices: list[Choice], price: Decimal | None, th: Thresholds, e: Econ, s: Settings,
-    now: datetime, on_hand: int = 0,
+    now: datetime, on_hand: int = 0, planned: dict[str, Decimal] | None = None,
 ) -> list[Step]:
-    """Ступени плана: цена каждой — ближе всего к цели в пределах того, что разрешает Ozon (п. 4)."""
+    """Ступени плана: цена каждой — ближе всего к цели в пределах того, что разрешает Ozon (п. 4).
+
+    Правка 10.12.2026: ступень, в которой товар уже участвует не по автодобавлению Ozon (вошли через сервис или сами в
+    кабинете), — выполнена по цене в Ozon, сервис её не «исправляет». planned — цены сохранённого плана: не сделанная
+    ступень сохраняет свою цену, пока та допустима (не выше потолка, ниже предыдущей ступени, не ниже границы)."""
     by_key = {p.key: p for p in promos}
     chosen = [by_key[c.key] for c in choices if c.key in by_key]
     owner = {c.key: c.price for c in choices if c.price is not None}
@@ -300,6 +307,13 @@ def plan(
                 binding = BY_BASE
             mine = owner.get(p.key)
             value = mine if mine is not None else auto
+            done = mine is None and p.participating and p.manual and p.current_price is not None
+            kept = planned.get(p.key) if planned and mine is None and not done else None
+            if done:
+                value, binding = p.current_price, BY_DONE
+            elif kept is not None and kept >= th.floor and (upper is None or kept <= upper) \
+                    and (prev is None or kept < prev):
+                value, binding = kept, BY_PLAN
             step = Step(p, g, role, pos, goal, upper, auto, mine, value, BY_OWNER if mine is not None else binding, OK)
             _judge(step, prev, price, th, e, s, now, on_hand)
             _schedule(step, free, today, s, now)
@@ -374,14 +388,22 @@ def _judge(step: Step, prev: Decimal | None, price: Decimal | None, th: Threshol
         m = e.margin(value)
         step.status = BELOW_TARGET if m is not None and m < e.target_margin else OK
         if step.role == ANCHOR and th.target is not None and value < th.target and step.owner_price is None:
-            w.append(f"Ниже целевой {rub(th.target)}: Ozon больше не даёт.")
+            w.append(f"Ниже целевой {rub(th.target)}: " + ("так стоит в Ozon." if step.binding == BY_DONE
+                                                           else "Ozon больше не даёт."))
     if step.owner_price is not None and prev is not None and step.owner_price >= prev:
         w.append(f"Своя цена не ниже предыдущей ступени ({rub(prev)}) — лесенки здесь не получится.")
+    elif step.binding == BY_DONE and prev is not None and value >= prev:
+        w.append(f"В Ozon цена {rub(value)} — не ниже предыдущей ступени ({rub(prev)}): покупатель увидит цену "
+                 "предыдущей, лесенки здесь не получится.")
     elif prev is not None and step.status in USABLE and prev - value > _ceil(prev * s.step_max_pct / HUNDRED):
         drop = prev - value
+        by_ozon = step.binding == BY_OZON or (p.max_price is not None and value == p.max_price)
+        by_base = step.binding == BY_BASE or (price is not None and value == price - CENT)
         why = ("так задана своя цена" if step.owner_price is not None
-               else f"Ozon разрешает в этой акции не выше {rub(p.max_price)}" if step.binding == BY_OZON
-               else f"цена в акции должна быть ниже цены без скидок {rub(price)}")
+               else "так стоит в Ozon" if step.binding == BY_DONE
+               else f"Ozon разрешает в этой акции не выше {rub(p.max_price)}" if by_ozon
+               else f"цена в акции должна быть ниже цены без скидок {rub(price)}" if by_base
+               else "так в сохранённом плане")
         w.append(f"Перепад с предыдущей ступени — {rub(drop)} ({_pct(_half(drop / prev * HUNDRED))}), больше шага "
                  f"{_pct(s.step_max_pct)}: {why}.")
     step.margin, step.profit = e.margin(value), e.profit(value)

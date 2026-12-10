@@ -466,10 +466,30 @@ async def test_ozon_added_product_to_plan_action_makes_plan_stale(sessions, clie
     env = await ready(sessions, client, tokens, ozon)
     await save(client, tokens, env, [A, B])
     ozon.members[B] = {2001: "470"}  # Ozon сам добавил товар в «Скидку дня» по 470, по плану — 500
+    ozon.extra[(B, 2001)] = {"add_mode": "AUTO"}  # автодобавление Ozon — не вход продавца
     await sync(sessions, env["user_id"])
     plan = await get_plan(client, tokens, env)
     assert any("«Скидка дня», участие: было не участвует, стало участвует" in s for s in plan["stale"])
     # а вход по плану (по цене ступени) план не «старит» — см. test_preview_then_apply_exactly_once
+
+
+async def test_step_done_in_ozon_cabinet_is_kept(sessions, client, tokens, ozon):
+    """Правка 10.12: владелец сам вошёл в акцию в кабинете Ozon по другой цене — ступень выполнена по цене в Ozon,
+    план не устарел, сервис не предлагает «исправить» цену, следующая ступень держит цену сохранённого плана."""
+    env = await ready(sessions, client, tokens, ozon)
+    saved = by_promo(await save(client, tokens, env, [A, B]), env)
+    a, b = D(saved[A]["price"]), D(saved[B]["price"])
+    mine = a - 3  # в кабинете поставил на 3 ₽ ниже, чем по плану
+    assert mine > b
+    ozon.members[A] = {2001: str(mine)}
+    await sync(sessions, env["user_id"])
+    plan = await get_plan(client, tokens, env)
+    steps, todo = by_promo(plan, env), todo_of(plan, env)
+    assert plan["stale"] == [], plan["stale"]
+    assert D(steps[A]["price"]) == mine and steps[A]["binding"] == "done" and steps[A]["participating"]
+    assert D(steps[B]["price"]) == b and steps[B]["binding"] == "plan"  # следующая ступень не пересчитана
+    assert ("join", A) not in todo and ("update", A) not in todo  # сделано — ни входа, ни «изменить цену»
+    assert ("join", B) in todo
 
 
 async def test_early_join_warns_not_blocks(sessions, client, tokens, ozon):

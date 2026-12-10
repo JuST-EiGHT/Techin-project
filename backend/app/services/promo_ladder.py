@@ -162,6 +162,7 @@ def to_promo(promo: Promotion, row: PromotionProduct) -> lad.Promo:
         current_price=positive(row.action_price) if row.is_active else None, whole_stock=promo.whole_stock,
         boosting=is_boosting(promo.title, promo.action_type),
         since=utc(row.first_seen_at) if row.is_active else None,
+        manual=row.is_active and not row.added_automatically,
     )
 
 
@@ -294,10 +295,13 @@ def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.C
                     "Целевая маржа недостижима: комиссии и расходы забирают слишком большую долю цены. Проверьте "
                     "целевую маржу в «Настройках → Цены».")
     recommended = choices is None and data.version is None
+    planned = None
     if choices is None:
         choices = saved_choices(data) if data.version is not None else lad.recommend(
             data.promos, data.price, th, data.econ, s, now)
-    steps = lad.plan(data.promos, choices, data.price, th, data.econ, s, now, data.on_hand)
+        if data.version is not None:  # сохранённый план: не сделанные ступени держат свои цены, пока они допустимы
+            planned = {str(st.promotion_id): st.price for st in data.saved_steps if st.price is not None}
+    steps = lad.plan(data.promos, choices, data.price, th, data.econ, s, now, data.on_hand, planned)
     keys = {st.promo.key for st in steps}
     outside = [p for p in data.promos if p.participating and p.key not in keys]
     todo = lad.todos(steps, outside, data.price, data.old_price, th, data.econ, s, now, data.raise_state)
@@ -318,13 +322,13 @@ def staleness(data: ProductData, steps: list[lad.Step], s: lad.Settings, now: da
     v = data.version
     keys = [str(st.promotion_id) for st in data.saved_steps]
     now_basis = plan_basis(data, keys)
-    # ступень сделана по плану (товар в акции по цене ступени) — это выполнение плана, а не изменение данных
-    saved = {str(st.promotion_id): st.price for st in data.saved_steps}
+    # ступень сделана (через сервис или сами в кабинете Ozon, правка 10.12.2026) — это выполнение плана, а не изменение
+    # данных; Ozon сам добавил товар (автодобавление) — план устарел
+    done = {st.promo.key for st in steps if st.binding == lad.BY_DONE}
     was_promos = v.basis.get("promos") or {}
     for key, cur in (now_basis.get("promos") or {}).items():
         before = was_promos.get(key)
-        if before is not None and cur["participating"] and saved.get(key) is not None \
-                and cur["price"] == str(Decimal(saved[key]).quantize(CENT)):
+        if before is not None and cur["participating"] and key in done:
             cur["participating"], cur["price"] = before.get("participating"), before.get("price")
     out = lad.diff(v.basis, now_basis)
     missing = [k for k in keys if k not in data.rows]
@@ -337,7 +341,8 @@ def staleness(data: ProductData, steps: list[lad.Step], s: lad.Settings, now: da
     now_prices = {st.promo.key: st.price for st in steps}
     for st in data.saved_steps:
         k = str(st.promotion_id)
-        if k in now_prices and st.price is not None and now_prices[k] is not None and now_prices[k] != st.price:
+        if k in now_prices and k not in done and st.price is not None and now_prices[k] is not None \
+                and now_prices[k] != st.price:
             title = data.rows[k][0].title if k in data.rows else k
             line = f"«{title}»: цена ступени была {lad.rub(st.price)}, теперь {lad.rub(now_prices[k])}."
             if line not in out:
