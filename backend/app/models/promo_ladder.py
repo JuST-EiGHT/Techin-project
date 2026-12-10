@@ -33,7 +33,9 @@ CREATED, EDITED, RECALCULATED = "created", "edited", "recalculated"
 # отправка
 PREVIEW, BLOCKED, STALE, SENDING = "preview", "blocked", "stale", "sending"
 APPLIED, REJECTED, FAILED, UNKNOWN, SKIPPED = "applied", "rejected", "failed", "unknown", "skipped"
-FINAL = (APPLIED, REJECTED, FAILED, UNKNOWN, SKIPPED, STALE)
+# сделано владельцем в кабинете Ozon, сервис сверил с Ozon (отметка «Уже сделал в Ozon», правка 10.12.2026)
+OUTSIDE = "outside"
+FINAL = (APPLIED, REJECTED, FAILED, UNKNOWN, SKIPPED, STALE, OUTSIDE)
 
 
 class PromoLadder(Base):

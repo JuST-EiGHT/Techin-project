@@ -41,6 +41,7 @@ from app.models.promo_ladder import (
     CREATED,
     EDITED,
     FAILED,
+    OUTSIDE,
     PREVIEW,
     RECALCULATED,
     REJECTED,
@@ -246,7 +247,7 @@ async def raise_states(db: AsyncSession, user_id: uuid.UUID, product_ids: list[u
         return {}
     rows = (await db.execute(select(PromoLadderAction).where(
         PromoLadderAction.user_id == user_id, PromoLadderAction.product_id.in_(product_ids),
-        PromoLadderAction.kind == lad.RAISE, PromoLadderAction.status == APPLIED,
+        PromoLadderAction.kind == lad.RAISE, PromoLadderAction.status.in_((APPLIED, OUTSIDE)),
     ).order_by(PromoLadderAction.finished_at))).scalars().all()
     out: dict[uuid.UUID, lad.RaiseState] = {}
     seq: dict[uuid.UUID, list[PromoLadderAction]] = {}
@@ -679,6 +680,77 @@ async def _preview_one(db: AsyncSession, client: OzonClient, user_id: uuid.UUID,
     row.status = BLOCKED if errors else PREVIEW
     row.errors, row.warnings = errors or None, warnings or None
     return row
+
+
+# ── «Уже сделал в Ozon» (правка 10.12.2026) ──
+def done_in_ozon(todo: lad.Todo, title: str, fresh: dict) -> tuple[bool, str]:
+    """Сделано ли действие по свежим данным Ozon. Второе — понятный текст: что в Ozon сейчас."""
+    promo = fresh.get("promo")
+    inside = bool(promo and promo.get("participating"))
+    now_price = Decimal(promo["price"]) if inside and promo.get("price") else None
+    base = Decimal(fresh["price"]) if fresh.get("price") else None
+    if todo.kind == lad.JOIN:
+        if inside:
+            return True, f"Ozon показывает товар в акции «{title}»" + (f" по {lad.rub(now_price)}." if now_price else ".")
+        return False, f"Ozon пока не показывает товар в акции «{title}». Проверьте в кабинете или нажмите позже."
+    if todo.kind == lad.UPDATE:
+        if not inside:
+            return False, f"Ozon не показывает товар в акции «{title}»."
+        if now_price is not None and todo.price is not None and now_price == todo.price:
+            return True, f"В акции «{title}» в Ozon — {lad.rub(now_price)}, как по плану."
+        return False, (f"В акции «{title}» в Ozon — {lad.rub(now_price)}, по плану — {lad.rub(todo.price)}. "
+                       "Если так и задумано — впишите эту цену своей ценой ступени и сохраните план.")
+    if todo.kind == lad.LEAVE:
+        if not inside:
+            return True, f"Ozon больше не показывает товар в акции «{title}»."
+        return False, f"Товар всё ещё в акции «{title}» — Ozon пока не показывает выход."
+    if todo.kind == lad.RAISE:
+        if base is not None and todo.price is not None and base >= todo.price:
+            return True, f"Цена без скидок в Ozon — {lad.rub(base)}."
+        return False, f"Цена без скидок в Ozon — {lad.rub(base)}, шаг — до {lad.rub(todo.price)}."
+    return False, "Это действие отметить нельзя."
+
+
+async def mark_done(db: AsyncSession, user_id: uuid.UUID, item: Item) -> dict:
+    """Владелец сделал действие сам в кабинете Ozon: сверяем со свежими данными Ozon. Сделано — запись в журнале
+    лесенки (статус «сделано в кабинете»), дальше — загрузка акций или цен, чтобы сервис увидел это у себя.
+    В Ozon ничего не отправляется."""
+    product = await db.get(Product, item.product_id)
+    if product is None or product.user_id != user_id:
+        raise LadderError(404, "Товар не найден")
+    now = _now()
+    ctx = await load(db, user_id, [product.id], now)
+    data = ctx.products[product.id]
+    plan = build(data, ctx.settings, now)
+    key = str(item.promotion_id) if item.promotion_id else None
+    todo = next((t for t in plan.todo if t.kind == item.kind and t.key == key), None)
+    if todo is None or not todo.sendable:
+        raise LadderError(409, "Этого действия уже нет в «Что сделать» — обновите страницу.")
+    promo = data.rows[key][0] if key in data.rows else None
+    try:
+        async with await get_ozon_client(user_id, db) as client:
+            fresh = await _ozon_state(client, db, data, promo)
+    except OzonNotConfiguredError as exc:
+        raise LadderError(400, exc.message) from exc
+    except OzonAuthError as exc:
+        raise LadderError(400, f"{exc.message}. Проверьте права API-ключа.") from exc
+    except OzonAPIError as exc:
+        raise LadderError(502, f"Не удалось проверить данные в Ozon: {exc.message}. Попробуйте через минуту.") from exc
+    done, message = done_in_ozon(todo, promo.title if promo else "", fresh)
+    if not done:
+        return {"done": False, "message": message, "sync": []}
+    batch_id = uuid.uuid4()
+    db.add(PromoLadderAction(
+        id=uuid.uuid4(), user_id=user_id, product_id=product.id, ladder_id=data.ladder.id if data.ladder else None,
+        version_id=data.version.id if data.version else None, batch_id=batch_id, batch_no=1, kind=item.kind,
+        promotion_id=item.promotion_id if key in data.rows else None, created_at=now, expires_at=now,
+        status=OUTSIDE, title=todo.title, price=todo.price, old_price=todo.old_price, current=todo.current,
+        # как у отправки: состояние до шага (для подъёма — начало цепочки), и что Ozon показал при проверке
+        fresh={**_db_state(data, key), "ozon": fresh}, message=f"Сделано в кабинете Ozon. {message}",
+        finished_at=now,
+    ))
+    await db.commit()
+    return {"done": True, "message": message, "sync": ["products"] if item.kind == lad.RAISE else ["promotions"]}
 
 
 async def apply_actions(db: AsyncSession, user_id: uuid.UUID, batch_id: uuid.UUID, *, confirmed: bool = False,

@@ -417,6 +417,8 @@ ACTIONS: dict[tuple[str, str], Action] = {
     ("POST", f"{P}/promo-ladder/products/{{product_id}}/close"): Action(
         "Лесенка акций закрыта", LADDER, "Лесенка акций", id_param="product"),
     ("POST", f"{P}/promo-ladder/actions/apply"): Action("Отправлены действия лесенки акций", LADDER, "Лесенка акций"),
+    ("POST", f"{P}/promo-ladder/actions/done"): Action("Отмечено: действие лесенки сделано в кабинете Ozon", LADDER,
+                                                       "Лесенка акций"),
     ("PUT", f"{P}/promo-ladder/settings"): Action("Изменены настройки лесенки акций", f"{LADDER}?settings=1",
                                                  "Лесенка акций"),
 }

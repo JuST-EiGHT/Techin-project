@@ -10,16 +10,19 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.sync import QUEUE_UNAVAILABLE, QueueUnavailable, queue_sync
 from app.db.session import get_db
 from app.engine import promo_ladder as lad
 from app.models.promo_ladder import PromoLadderAction
 from app.models.user import User
 from app.schemas.promo_ladder import (
+    ActionItemIn,
     ActionOut,
     ApplyIn,
     ApplyOut,
     CalculateIn,
     CloseIn,
+    DoneOut,
     HistoryOut,
     LadderSettings,
     LadderSettingsIn,
@@ -42,6 +45,7 @@ from app.schemas.promo_ladder import (
 from app.services import audit, promo_terms
 from app.services import promo_ladder as svc
 from app.services.stores import get_current_store
+from app.services.sync.runner import SyncAlreadyRunning
 from app.services.user_settings import get_settings
 
 router = APIRouter(prefix="/promo-ladder", tags=["promo-ladder"])
@@ -226,6 +230,25 @@ async def preview_actions(data: PreviewIn, user: User = Depends(get_current_stor
     except svc.LadderError as exc:
         raise _fail(exc) from None
     return PreviewOut(**{**res, "items": [action_out(r) for r in res["items"]]})
+
+
+@router.post("/actions/done", response_model=DoneOut)
+async def mark_done(data: ActionItemIn, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """«Уже сделал в Ozon»: сверить действие со свежими данными Ozon и, если сделано, засчитать. В Ozon ничего не
+    отправляется; сделанное — загрузка акций (или цен), чтобы «Что сделать» пересчиталось."""
+    try:
+        res = await svc.mark_done(db, user.id, svc.Item(data.product_id, data.kind, data.promotion_id))
+    except svc.LadderError as exc:
+        raise _fail(exc) from None
+    note = None
+    for kind in res["sync"]:
+        try:
+            await queue_sync(db, user.id, kind)
+        except SyncAlreadyRunning:
+            pass  # уже загружается — подхватит
+        except QueueUnavailable:
+            note = QUEUE_UNAVAILABLE
+    return DoneOut(**res, sync_note=note)
 
 
 @router.post("/actions/apply", response_model=ApplyOut)

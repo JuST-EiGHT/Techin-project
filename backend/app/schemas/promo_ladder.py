@@ -219,6 +219,14 @@ class ActionItemIn(BaseModel):
     promotion_id: uuid.UUID | None = None
 
 
+class DoneOut(BaseModel):
+    """«Уже сделал в Ozon»: подтвердил ли Ozon, что сейчас в Ozon и что загружается, чтобы сервис это увидел."""
+    done: bool
+    message: str
+    sync: list[str]  # какие данные поставлены на загрузку
+    sync_note: str | None = None  # загрузка не началась — почему
+
+
 class PreviewIn(BaseModel):
     items: list[ActionItemIn] = Field(min_length=1, max_length=500)
 

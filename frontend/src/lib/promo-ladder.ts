@@ -158,7 +158,7 @@ export type OverviewRow = {
 }
 export type Overview = { tab: OverviewTab; counts: Record<OverviewTab, number>; items: OverviewRow[]; settings: LadderSettings }
 
-export type ActionStatus = 'preview' | 'blocked' | 'stale' | 'sending' | 'applied' | 'rejected' | 'failed' | 'unknown' | 'skipped'
+export type ActionStatus = 'preview' | 'blocked' | 'stale' | 'sending' | 'applied' | 'rejected' | 'failed' | 'unknown' | 'skipped' | 'outside'
 export type LadderAction = {
   id: string
   product_id: string
@@ -228,6 +228,7 @@ export const ACTION_STATUS: Record<ActionStatus, { label: string; tone: 'ok' | '
   failed: { label: 'ошибка', tone: 'bad' },
   unknown: { label: 'могло примениться', tone: 'warn' },
   skipped: { label: 'не отправлено', tone: 'muted' },
+  outside: { label: 'сделано в кабинете Ozon', tone: 'ok' },
 }
 
 /** «05.12 14:00» по Москве. */
@@ -239,6 +240,15 @@ export const fmtMsk = (iso: string | null) =>
 /** «05.12» по Москве. */
 export const fmtDayMsk = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Moscow' }) : '—'
+
+/** Последний день акции: конец ровно в 00:00 по Москве — акция кончилась накануне (у Ozon «12.12 — только один день!»
+ *  идёт до 13.12 00:00, её день — 12.12; правка 10.12.2026). */
+export const fmtEndDayMsk = (iso: string | null) => {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  const hm = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Moscow' })
+  return fmtDayMsk(hm === '00:00:00' ? new Date(d.getTime() - 1).toISOString() : iso)
+}
 
 /** Отрезки дней: «13.12–15.12, 25.12–12.01». */
 export const spansText = (spans: Span[]) =>

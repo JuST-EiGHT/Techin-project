@@ -179,7 +179,12 @@ class Promo:
 
     @property
     def end_day(self) -> date | None:
-        return self.end.astimezone(MSK).date() if self.end else None
+        """Последний день акции. Конец ровно в 00:00 — акция кончилась накануне (у Ozon «12.12 — только один день!»
+        идёт до 13.12 00:00: её день — 12.12, правка 10.12.2026)."""
+        if self.end is None:
+            return None
+        end = self.end.astimezone(MSK)
+        return (end - timedelta(microseconds=1)).date() if end.time() == time() else end.date()
 
     def ended(self, now: datetime) -> bool:
         return self.end is not None and self.end < now
@@ -344,12 +349,13 @@ def _schedule(step: Step, free: date, today: date, s: Settings, now: datetime) -
     day = max(today, p.start_day or today, free)
     send = today if p.start_day is not None and p.start_day == day and day > today else day
     deadline = p.freeze or p.end
-    if deadline is not None and max(now, datetime.combine(send, time(), MSK)) >= deadline:
+    late = p.end_day is not None and day > p.end_day  # очередь — уже после последнего дня акции
+    if late or (deadline is not None and max(now, datetime.combine(send, time(), MSK)) >= deadline):
         step.status = NO_FIT
         step.warnings.append(
             f"Не помещается в лесенку: очередь этой ступени — с {day_text(day)} (каждая ступень держится "
             f"{s.hold_days} дн.), а войти в акцию можно только до {deadline.astimezone(MSK):%d.%m %H:%M}. Поменяйте "
-            "порядок или уберите акцию из плана.")
+            "порядок, уберите акцию из плана или уменьшите в «Настройках лесенки», сколько дней держится ступень.")
         return
     step.enter_day, step.send_from, step.enter_to = day, send, deadline
     step.hold_until = min(x for x in (day + hold, end_after) if x is not None)

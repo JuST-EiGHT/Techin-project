@@ -23,6 +23,7 @@ import {
   LADDER_HREF,
   STEP_STATUS,
   fmtDayMsk,
+  fmtEndDayMsk,
   fmtIsoDay,
   fmtMsk,
   spansText,
@@ -36,6 +37,7 @@ import {
   type Todo,
 } from '@/lib/promo-ladder'
 import type { PromoTerm } from '@/lib/promotions'
+import type { SyncStatus } from '@/lib/sync'
 import { useReturnState } from '@/lib/return-to'
 
 type Choice = { promotion_id: string; order: number | null; price: string | null }
@@ -454,6 +456,31 @@ const KIND_BADGE: Record<Todo['kind'], string> = {
   raise: 'подъём цены',
 }
 
+type Mark = { state: 'checking' | 'done' | 'no'; text: string }
+type DoneResult = { done: boolean; message: string; sync: string[]; sync_note: string | null }
+
+/** «Уже сделал в Ozon»: ждём, пока загрузятся акции (или цены), и перечитываем страницу — сделанное уходит из списка
+ *  (правка владельца 10.12.2026). Не дождались за 3 минуты — остаётся подпись «засчитано», данные подтянет «Обновить». */
+function waitSync(kinds: string[], since: number) {
+  let tries = 0
+  const tick = async () => {
+    tries += 1
+    try {
+      const s = (await api.get<SyncStatus>('/sync/status')).data
+      const mine = s.kinds.filter((k) => kinds.includes(k.kind))
+      const ready = mine.length > 0 && mine.every((k) => !k.running && k.last_success_at && Date.parse(k.last_success_at) >= since)
+      if (ready) {
+        window.dispatchEvent(new Event(DATA_UPDATED))
+        return
+      }
+    } catch {
+      // нет связи — попробуем ещё раз
+    }
+    if (tries < 60) window.setTimeout(tick, 3000)
+  }
+  window.setTimeout(tick, 2000)
+}
+
 function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend }: {
   plan: Plan
   picked: Set<string>
@@ -472,6 +499,31 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
   }
   const send = (list: Todo[]) =>
     onSend(list.map((t) => ({ product_id: plan.product.id, kind: t.kind, promotion_id: t.promotion_id })))
+  const [marks, setMarks] = useState<Record<string, Mark>>({})
+  const markDone = async (t: Todo) => {
+    const k = keyOf(t)
+    setMarks((m) => ({ ...m, [k]: { state: 'checking', text: 'Проверяем в Ozon…' } }))
+    const since = Date.now()
+    try {
+      const r = await api.post<DoneResult>('/promo-ladder/actions/done', {
+        product_id: plan.product.id,
+        kind: t.kind,
+        promotion_id: t.promotion_id,
+      })
+      const d = r.data
+      if (!d.done) {
+        setMarks((m) => ({ ...m, [k]: { state: 'no', text: d.message } }))
+        return
+      }
+      const tail = d.sync_note
+        ? ` Загрузить данные не вышло: ${d.sync_note} Нажмите «Обновить» вверху страницы позже.`
+        : ' Загружаем данные из Ozon — действие пропадёт из списка само.'
+      setMarks((m) => ({ ...m, [k]: { state: 'done', text: `Засчитано. ${d.message}${tail}` } }))
+      if (!d.sync_note) waitSync(d.sync, since)
+    } catch (err) {
+      setMarks((m) => ({ ...m, [k]: { state: 'no', text: errorMessage(err) } }))
+    }
+  }
   return (
     <Panel
       title="Что сделать"
@@ -531,12 +583,35 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                   </div>
                   <div className="mt-0.5 text-sm text-muted">{t.reason}</div>
                   <TodoWhen t={t} />
+                  {marks[k] && (
+                    <p
+                      className={`mt-2 text-sm ${marks[k].state === 'done' ? 'text-ok' : marks[k].state === 'no' ? 'text-warn' : 'text-muted'}`}
+                      role="status"
+                      data-testid="ladder-todo-mark"
+                    >
+                      {marks[k].text}
+                    </p>
+                  )}
                 </div>
-                {ok && (
-                  <div className="col-start-3 sm:col-start-auto">
-                    <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
-                      {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
-                    </Button>
+                {(ok || t.sendable) && (
+                  <div className="col-start-3 flex flex-wrap items-center gap-2 sm:col-start-auto sm:flex-col sm:items-end">
+                    {ok && (
+                      <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
+                        {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
+                      </Button>
+                    )}
+                    {t.sendable && marks[k]?.state !== 'done' && (
+                      <button
+                        type="button"
+                        className="text-sm text-accent hover:underline disabled:opacity-50"
+                        disabled={marks[k]?.state === 'checking'}
+                        onClick={() => markDone(t)}
+                        title="Сделали это сами в кабинете Ozon? Сервис проверит в Ozon и засчитает шаг — лесенка дальше пойдёт по плану."
+                        data-testid="ladder-todo-done"
+                      >
+                        Уже сделал в Ozon
+                      </button>
+                    )}
                   </div>
                 )}
               </li>
@@ -709,7 +784,7 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
         {title}
       </Link>
       <div className="text-xs text-muted">
-        {fmtDayMsk(start)} – {fmtDayMsk(end)}
+        {fmtDayMsk(start) === fmtEndDayMsk(end) ? fmtDayMsk(start) : `${fmtDayMsk(start)} – ${fmtEndDayMsk(end)}`}
         {freeze && ` · заморозка ${fmtMsk(freeze)}`}
       </div>
     </>
@@ -718,6 +793,12 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
 
 /** Когда ступень: войти с … по … и когда её цена — цена покупателя (правка 09.12). */
 function StepWhen({ s }: { s: Step }) {
+  if (s.status === 'no_fit')
+    return (
+      <div className="mt-1 text-xs text-warn" data-testid="ladder-step-when">
+        не помещается: очередь до неё дойдёт, когда акция уже закончится — подробности справа
+      </div>
+    )
   if (!s.enter_day) return null
   return (
     <div className="mt-1 space-y-0.5 text-xs text-muted" data-testid="ladder-step-when">
@@ -734,11 +815,20 @@ function StepWhen({ s }: { s: Step }) {
           </span>
         </div>
       )}
-      {s.visible.length > 0 && (
-        <div>
-          цена покупателя: <span className="font-semibold tabular-nums text-fg">{spansText(s.visible)}</span>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-x-1">
+        {s.visible.length > 0 ? (
+          <>
+            покупатель видит эту цену: <span className="font-semibold tabular-nums text-fg">{spansText(s.visible)}</span>
+          </>
+        ) : (
+          <span>покупатель эту цену не увидит: в те же дни идёт акция дешевле</span>
+        )}
+        <HelpTip label="Когда покупатель видит цену ступени">
+          Если товар сразу в нескольких акциях, покупатель видит самую низкую цену из них. Здесь — дни, когда самой низкой
+          будет цена этой акции. В остальные дни акции товар продаётся по цене другой, более дешёвой акции, а цена этой
+          ступени покупателю не видна.
+        </HelpTip>
+      </div>
     </div>
   )
 }

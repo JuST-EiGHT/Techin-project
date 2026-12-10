@@ -4615,3 +4615,17 @@ Premium). Решения владельца: подписок нет — уча�
   автодобавление — не выполнено, причина перепада; в тесте автодобавления фейковый Ozon теперь отдаёт `add_mode: AUTO`
   (раньше любое участие считалось автодобавлением — смысл теста тот же).
 - `docs/PROMO_LADDER.md` § 13.
+
+## Правка 10.12.2026 — лесенка: «Уже сделал в Ozon», однодневные акции
+
+- «Уже сделал в Ozon» у действий «Что сделать»: `services/promo_ladder.mark_done` и `done_in_ozon` — сверка со свежими
+  данными Ozon (`_ozon_state`, как в предпросмотре); засчитано — запись `promo_ladder_actions` со статусом `outside`
+  (`models/promo_ladder.OUTSIDE`, без миграции — статус строкой; подъём — в цепочке `raise_states`), загрузка акций или
+  цен (`queue_sync`), событие ленты (`engine/event_feed.ACTIONS`); не засчитано — причина. `POST /promo-ladder/actions/done`,
+  `DoneOut`. Фронт — кнопка и строка итога в `TodoPanel`, после загрузки страница перечитывается (`waitSync` по
+  `/sync/status`); в истории — «сделано в кабинете Ozon».
+- Однодневная акция до 00:00 следующего дня: `Promo.end_day` — последний день; очередь после него — «не помещается»
+  (`_schedule`); под названием — один день (`fmtEndDayMsk`).
+- «цена покупателя» → «покупатель видит эту цену» с «?» (`StepWhen`), нет таких дней — так и написано.
+- Тесты: `test_mark_done_in_cabinet_checks_ozon`, `test_done_in_ozon_by_kind`, `test_mark_done_other_store`,
+  `test_one_day_promo_ending_at_midnight`. `docs/PROMO_LADDER.md` § 14.

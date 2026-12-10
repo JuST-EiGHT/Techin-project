@@ -186,3 +186,17 @@ def test_drop_reason_for_kept_plan_price():
     assert st["L"].warnings == [
         "Перепад с предыдущей ступени — 95 ₽ (6,15 %), больше шага 3 %: Ozon разрешает в этой акции не выше 1 450 ₽."
     ]
+
+
+def test_one_day_promo_ending_at_midnight():
+    """Правка 10.12: Ozon заканчивает однодневную акцию в 00:00 следующего дня. Её день — 12.12, а не 13.12:
+    якорь с 10.12 держится до 13.12 — «12.12» не помещается (раньше сервис предлагал «войти с 13.12 по 13.12, 00:00»)."""
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=MSK)
+    one = lad.Promo("D", "12.12 — только один день!", at(12), at(13), max_price=D(1600))
+    assert one.end_day == date(2026, 12, 12)
+    assert lad.Promo("X", "x", at(12), at(12, end=True), max_price=D(1600)).end_day == date(2026, 12, 12)
+    st = by_key(lad.plan([A, one], [lad.Choice("A"), lad.Choice("D")], PRICE, th(), E3, S, now))
+    assert st["A"].enter_day == date(2026, 12, 10)
+    d = st["D"]
+    assert d.status == lad.NO_FIT and d.enter_day is None and d.enter_to is None
+    assert any("Не помещается" in w and "с 13.12" in w for w in d.warnings), d.warnings
