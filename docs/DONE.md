@@ -4629,3 +4629,18 @@ Premium). Решения владельца: подписок нет — уча�
 - «цена покупателя» → «покупатель видит эту цену» с «?» (`StepWhen`), нет таких дней — так и написано.
 - Тесты: `test_mark_done_in_cabinet_checks_ozon`, `test_done_in_ozon_by_kind`, `test_mark_done_other_store`,
   `test_one_day_promo_ending_at_midnight`. `docs/PROMO_LADDER.md` § 14.
+
+## Правка 10.12.2026 — лесенка: «войти» и «выйти», свои дни у ступени
+
+Запрос владельца: показывать только сроки «войти» и «выйти», без наложения; даты не пропадали после перестановки и
+добавления акций; срок ступени можно менять (больше и меньше дня) в пределах дат Ozon. `docs/PROMO_LADDER.md` § 15.
+
+- `engine/promo_ladder.py`: `Choice.days`, `Step.days`, `Step.exit_day`, `Todo.exit_day`; `_schedule` берёт свои дни
+  ступени вместо `hold_days`; `_exits` — «выйти» = накануне входа следующей, последняя — свои дни или конец акции, больше
+  конца акции — предупреждение.
+- Хранение: `promo_ladder_steps.owner_days` (миграция `20261210_ladder_step_days`), `saved_choices`, сохранение версии.
+- API: `ChoiceIn.days` (1–365), `StepOut.exit_day`, `days`, `TodoOut.exit_day`.
+- Экран (`ladder/page.tsx`): `StepWhen` — «войти / выйти» или причина, `DaysInput` — «N дн.» с «?», «Что сделать» —
+  плашки «Войти» и «Выйти», колонка списка товаров — так же.
+- Тесты: `test_promo_ladder_queue.py` (окна без наложения, свои дни, предел акции, короткая акция помещается),
+  `test_promo_ladder.py::test_own_days_saved_with_plan`.

@@ -579,3 +579,22 @@ async def test_mark_done_other_store(sessions, client, tokens, ozon):
     body = {"product_id": str(uuid.uuid4()), "kind": "join", "promotion_id": env["promo"][A]}
     r = await client.post(f"{L}/actions/done", json=body, headers=auth(tokens))
     assert r.status_code == 404
+
+
+async def test_own_days_saved_with_plan(sessions, client, tokens, ozon):
+    """Правка 10.12: свой срок ступени уходит в расчёт и хранится в версии плана; у ступеней — «войти» и «выйти»."""
+    env = await ready(sessions, client, tokens, ozon)
+    body = {"steps": [{"promotion_id": env["promo"][A]}, {"promotion_id": env["promo"][B], "days": 2}]}
+    calc = (await client.post(f"{L}/products/{env['p'][2001]}/calculate", json=body, headers=auth(tokens))).json()
+    st = by_promo(calc, env)
+    assert st[B]["days"] == 2 and st[A]["days"] is None
+    assert st[A]["exit_day"] is not None and st[A]["exit_day"] < st[B]["enter_day"]
+    r = await client.post(f"{L}/products/{env['p'][2001]}/save", json=body, headers=auth(tokens))
+    assert r.status_code == 200, r.text
+    again = by_promo(await get_plan(client, tokens, env), env)
+    assert again[B]["days"] == 2 and again[B]["exit_day"] == st[B]["exit_day"]
+    todo = todo_of(await get_plan(client, tokens, env), env)
+    assert todo[("join", A)]["exit_day"] == st[A]["exit_day"]
+    bad = await client.post(f"{L}/products/{env['p'][2001]}/calculate",
+                            json={"steps": [{"promotion_id": env["promo"][A], "days": 0}]}, headers=auth(tokens))
+    assert bad.status_code == 400  # проверка данных — единый формат ошибок проекта

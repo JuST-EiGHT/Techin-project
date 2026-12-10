@@ -282,7 +282,7 @@ class Plan:
 
 
 def saved_choices(data: ProductData) -> list[lad.Choice]:
-    return [lad.Choice(str(s.promotion_id), s.owner_order, s.owner_price) for s in data.saved_steps]
+    return [lad.Choice(str(s.promotion_id), s.owner_order, s.owner_price, s.owner_days) for s in data.saved_steps]
 
 
 def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.Choice] | None = None) -> Plan:
@@ -398,7 +398,8 @@ async def save(db: AsyncSession, user_id: uuid.UUID, product_id: uuid.UUID, choi
     for st in plan.steps:
         db.add(PromoLadderStep(
             id=uuid.uuid4(), version_id=version.id, promotion_id=uuid.UUID(st.promo.key), group_no=st.group,
-            position=st.position, role=st.role, owner_order=order.get(st.promo.key), auto_price=st.auto_price,
+            position=st.position, role=st.role, owner_order=order.get(st.promo.key), owner_days=st.days,
+            auto_price=st.auto_price,
             owner_price=st.owner_price, price=st.price, binding=st.binding, status=st.status, margin=st.margin,
             profit=st.profit, max_price=st.promo.max_price,
         ))

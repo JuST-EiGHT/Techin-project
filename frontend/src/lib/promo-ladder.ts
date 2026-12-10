@@ -78,6 +78,8 @@ export type Step = {
   enter_day: string | null
   send_from: string | null
   enter_to: string | null
+  exit_day: string | null // правка 10.12: последний день ступени (следующая входит на следующий день)
+  days: number | null // свой срок ступени владельца, дней
   visible: Span[]
 }
 
@@ -95,6 +97,7 @@ export type Todo = {
   due_at: string | null
   enter_day: string | null // вход: с какого дня ступень — цена покупателя
   enter_from: string | null // вход: по лесенке не раньше (раньше — можно, с предупреждением)
+  exit_day: string | null // выйти: последний день ступени
   visible: Span[] // когда цена этой акции — цена покупателя
   urgent: boolean
   deep: boolean

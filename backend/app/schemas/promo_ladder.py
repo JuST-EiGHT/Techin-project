@@ -111,6 +111,8 @@ class StepOut(BaseModel):
     enter_day: date | None = None
     send_from: date | None = None
     enter_to: datetime | None = None
+    exit_day: date | None = None  # правка 10.12: до какого дня (включительно) ступень — цена покупателя
+    days: int | None = None  # свой срок ступени владельца
     visible: list[Span] = []
 
 
@@ -127,6 +129,7 @@ class TodoOut(BaseModel):
     due_at: datetime | None
     enter_day: date | None = None  # вход: с какого дня ступень — цена покупателя
     enter_from: datetime | None = None  # вход: по лесенке не раньше (раньше — можно, с предупреждением)
+    exit_day: date | None = None  # выйти: последний день ступени (правка 10.12)
     visible: list[Span] = []  # когда цена этой акции — цена покупателя
     urgent: bool
     deep: bool
@@ -199,6 +202,7 @@ class ChoiceIn(BaseModel):
     promotion_id: uuid.UUID
     order: int | None = Field(None, ge=1, le=100)  # своё место среди усиливающих группы
     price: Decimal | None = Field(None, gt=0, max_digits=12, decimal_places=2)  # своя цена ступени
+    days: int | None = Field(None, ge=1, le=365)  # свой срок ступени, дней (правка 10.12)
 
 
 class CalculateIn(BaseModel):

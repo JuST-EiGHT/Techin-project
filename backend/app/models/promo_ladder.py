@@ -92,6 +92,7 @@ class PromoLadderStep(Base):
     position: Mapped[int] = mapped_column(Integer, nullable=False)  # место в группе: 1 — якорь
     role: Mapped[str] = mapped_column(String(8), nullable=False)  # anchor | booster
     owner_order: Mapped[int | None] = mapped_column(Integer)  # своё место среди усиливающих
+    owner_days: Mapped[int | None] = mapped_column(Integer)  # свой срок ступени, дней (правка 10.12)
     auto_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     owner_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

@@ -72,7 +72,7 @@ def _spans(seen: dict[str, list], key: str | None) -> list[Span]:
 def _todo(t: lad.Todo, now: datetime, seen: dict[str, list] | None = None) -> TodoOut:
     return TodoOut(kind=t.kind, promotion_id=_uuid(t.key), title=t.title, reason=t.reason, price=t.price,
                    current=t.current, old_price=t.old_price, deadline=t.deadline, best_before=t.best_before,
-                   due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from,
+                   due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from, exit_day=t.exit_day,
                    visible=_spans(seen or {}, t.key) if t.kind == lad.JOIN else [], urgent=t.urgent, deep=t.deep,
                    step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now))
 
@@ -119,7 +119,7 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
             status=st.status, margin=st.margin, profit=st.profit, discount_pct=st.discount_pct,
             whole_stock_profit=st.whole_stock_profit, warnings=st.warnings,
             highlights=terms.get(st.promo.key, ([], []))[1], enter_day=st.enter_day, send_from=st.send_from,
-            enter_to=st.enter_to, visible=_spans(seen, st.promo.key),
+            enter_to=st.enter_to, exit_day=st.exit_day, days=st.days, visible=_spans(seen, st.promo.key),
         ) for st in plan.steps],
         todo=[_todo(t, now, seen) for t in plan.todo],
         timeline=[SegmentOut(start=g.start, end=g.end, price=g.price, promotions=[uuid.UUID(k) for k in g.keys],
@@ -136,7 +136,7 @@ def action_out(r: PromoLadderAction) -> ActionOut:
 
 
 def _choices(data: CalculateIn) -> list[lad.Choice]:
-    return [lad.Choice(str(c.promotion_id), c.order, c.price) for c in data.steps]
+    return [lad.Choice(str(c.promotion_id), c.order, c.price, c.days) for c in data.steps]
 
 
 @router.get("", response_model=Overview)
