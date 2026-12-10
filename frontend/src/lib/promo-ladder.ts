@@ -65,7 +65,7 @@ export type Step = {
   auto_price: string | null
   owner_price: string | null
   price: string | null
-  binding: 'anchor_goal' | 'step' | 'ozon' | 'base' | 'owner' | null
+  binding: 'anchor_goal' | 'step' | 'ozon' | 'base' | 'owner' | 'done' | 'plan' | null
   status: StepStatus
   margin: string | null
   profit: string | null
@@ -208,6 +208,8 @@ export const BINDING: Record<NonNullable<Step['binding']>, string> = {
   ozon: 'потолок Ozon — цена входа',
   base: 'ниже цены без скидок',
   owner: 'ваша цена',
+  done: 'уже в акции — цена как в Ozon',
+  plan: 'цена из сохранённого плана',
 }
 
 export const FLOOR_BY: Record<Thresholds['floor_by'], string> = {

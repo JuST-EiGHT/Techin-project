@@ -475,7 +475,7 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
   return (
     <Panel
       title="Что сделать"
-      description={`По очереди лесенки: покупатель видит самую низкую цену из акций, поэтому следующая акция входит, когда предыдущая продержалась ${plan.settings.hold_days} дн. Отправка — через проверку со свежими данными Ozon и подтверждение; каждое действие уходит один раз.`}
+      description={`Делайте по порядку номеров. Покупатель видит самую низкую цену из акций, поэтому следующая акция входит, когда предыдущая продержалась ${plan.settings.hold_days} дн. Отправка — через проверку со свежими данными Ozon и подтверждение; каждое действие уходит один раз.`}
       action={
         ready.length > 0 && (
           <Button
@@ -498,39 +498,46 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
         <p className="text-sm text-muted">Сейчас делать ничего не нужно.</p>
       ) : (
         <ul className="divide-y divide-line">
-          {plan.todo.map((t) => {
+          {plan.todo.map((t, i) => {
             const k = keyOf(t)
             const ok = canPick(t)
             return (
-              <li key={k} className="flex items-start gap-3 py-3" data-testid="ladder-todo-item" data-kind={t.kind}>
+              <li
+                key={k}
+                className="grid grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 py-3 sm:grid-cols-[auto_auto_minmax(0,1fr)_auto]"
+                data-testid="ladder-todo-item"
+                data-kind={t.kind}
+              >
                 <input
                   type="checkbox"
-                  className="mt-1"
+                  className="mt-1.5"
                   checked={picked.has(k)}
                   disabled={!ok}
                   onChange={() => toggle(k)}
                   aria-label={`Выбрать: ${t.title}`}
                 />
-                <div className="min-w-0 flex-1">
+                <span
+                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold tabular-nums ${t.ready ? 'bg-accent text-on-accent' : 'bg-soft text-muted'}`}
+                  title={t.ready ? 'Можно отправить сейчас' : 'Позже — по очереди лесенки'}
+                  data-testid="ladder-todo-no"
+                >
+                  {i + 1}
+                </span>
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{t.title}</span>
                     <Badge tone={t.kind === 'wait' || t.kind === 'cabinet' ? 'muted' : 'accent'}>{KIND_BADGE[t.kind]}</Badge>
                     {t.urgent && <Badge tone="bad">срочно</Badge>}
                   </div>
                   <div className="mt-0.5 text-sm text-muted">{t.reason}</div>
-                  <div className="mt-0.5 text-xs text-muted" data-testid="ladder-todo-when">
-                    {whenText(t)}
-                  </div>
-                  {t.kind === 'join' && t.visible.length > 0 && (
-                    <div className="mt-0.5 text-xs text-muted" data-testid="ladder-todo-visible">
-                      покупатель увидит {rub(t.price)}: {spansText(t.visible)}
-                    </div>
-                  )}
+                  <TodoWhen t={t} />
                 </div>
                 {ok && (
-                  <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
-                    {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
-                  </Button>
+                  <div className="col-start-3 sm:col-start-auto">
+                    <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
+                      {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
+                    </Button>
+                  </div>
                 )}
               </li>
             )
@@ -538,6 +545,44 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
         </ul>
       )}
     </Panel>
+  )
+}
+
+/** Подпись серым, даты — жирным на плашке: чтобы начало и конец было видно сразу (правка владельца 10.12.2026). */
+function DateChip({ label, value, testid }: { label: string; value: string; testid?: string }) {
+  return (
+    <span className="inline-flex flex-wrap items-baseline gap-x-1 rounded-md bg-soft px-2 py-0.5" data-testid={testid}>
+      <span className="text-muted">{label}:</span>
+      <span className="whitespace-nowrap font-semibold tabular-nums text-fg">{value}</span>
+    </span>
+  )
+}
+
+/** Сроки действия: войти с … по …, когда покупатель увидит цену; у остальных — до какого момента. */
+function TodoWhen({ t }: { t: Todo }) {
+  const chips: { label: string; value: string; testid?: string }[] = []
+  let note = ''
+  if (t.kind === 'join') {
+    const from = fmtDayMsk(t.enter_from ?? new Date().toISOString())
+    chips.push({ label: 'Войти', value: t.deadline ? `с ${from} по ${fmtMsk(t.deadline)}` : `с ${from}` })
+    if (t.visible.length > 0) chips.push({ label: `Покупатель увидит ${rub(t.price)}`, value: spansText(t.visible), testid: 'ladder-todo-visible' })
+    if (t.best_before) note = `акция начнётся ${fmtDayMsk(t.best_before)} — войти заранее можно, цена до начала не действует`
+  } else if (t.kind === 'raise') {
+    chips.push({ label: `Шаг ${t.step_no} из ${t.steps_total}`, value: t.ready ? 'сейчас' : `не раньше ${fmtMsk(t.due_at)}` })
+  } else {
+    if (t.best_before) chips.push({ label: 'Лучше до', value: fmtMsk(t.best_before) })
+    if (t.deadline) chips.push({ label: t.kind === 'wait' ? 'До' : 'Крайний срок', value: fmtMsk(t.deadline) })
+  }
+  if (chips.length === 0) return null
+  return (
+    <div className="mt-1.5 space-y-1" data-testid="ladder-todo-when">
+      <div className="flex flex-wrap gap-1.5 text-sm">
+        {chips.map((c) => (
+          <DateChip key={c.label} {...c} />
+        ))}
+      </div>
+      {note && <div className="text-xs text-muted">{note}</div>}
+    </div>
   )
 }
 
@@ -677,14 +722,23 @@ function StepWhen({ s }: { s: Step }) {
   return (
     <div className="mt-1 space-y-0.5 text-xs text-muted" data-testid="ladder-step-when">
       {s.participating ? (
-        <div>участвует с {fmtIsoDay(s.enter_day)}</div>
+        <div>
+          участвует с <span className="font-semibold tabular-nums text-fg">{fmtIsoDay(s.enter_day)}</span>
+        </div>
       ) : (
-        <div className="whitespace-nowrap">
-          войти: с {fmtIsoDay(s.send_from ?? s.enter_day)}
-          {s.enter_to && ` по ${fmtMsk(s.enter_to)}`}
+        <div>
+          войти:{' '}
+          <span className="whitespace-nowrap font-semibold tabular-nums text-fg">
+            с {fmtIsoDay(s.send_from ?? s.enter_day)}
+            {s.enter_to && ` по ${fmtMsk(s.enter_to)}`}
+          </span>
         </div>
       )}
-      {s.visible.length > 0 && <div>цена покупателя: {spansText(s.visible)}</div>}
+      {s.visible.length > 0 && (
+        <div>
+          цена покупателя: <span className="font-semibold tabular-nums text-fg">{spansText(s.visible)}</span>
+        </div>
+      )}
     </div>
   )
 }

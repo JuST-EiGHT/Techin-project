@@ -150,3 +150,39 @@ def test_settings_check():
     assert lad.Settings(step_pct=D(3), step_max_pct=D(2)).error() is not None
     assert lad.Settings(hold_days=0).error() is not None
     assert lad.Settings(hold_days=31).error() is not None
+
+
+def test_step_done_in_ozon_is_kept_and_plan_prices_hold():
+    """Правка 10.12: ступень, в которую вошли сами в кабинете Ozon, — выполнена по цене в Ozon; не сделанные ступени
+    держат цены сохранённого плана, пока те допустимы; автодобавление Ozon — не «сделано», цена по плану."""
+    from dataclasses import replace
+    base = by_key(plan([lad.Choice("A"), lad.Choice("B"), lad.Choice("C")]))
+    assert [base[k].price for k in "ABC"] == [D(1545), D("1529.55"), D("1514.25")]
+    # вошли в A в кабинете по 1 540 — A сделана по 1 540; B и C держат цены плана (ниже 1 540 — допустимы)
+    a_done = replace(A, participating=True, manual=True, current_price=D(1540), since=at(9))
+    planned = {k: base[k].price for k in "ABC"}
+    st = by_key(lad.plan([a_done, B, C], [lad.Choice(k) for k in "ABC"], PRICE, th(), E3, S, NOW, planned=planned))
+    assert (st["A"].price, st["A"].binding) == (D(1540), lad.BY_DONE)
+    assert [(st[k].price, st[k].binding) for k in "BC"] == [(D("1529.55"), lad.BY_PLAN), (D("1514.25"), lad.BY_PLAN)]
+    # без сохранённого плана (пересчёт) — от цены в Ozon: 1 540 × 0,99
+    fresh = by_key(lad.plan([a_done, B, C], [lad.Choice(k) for k in "ABC"], PRICE, th(), E3, S, NOW))
+    assert fresh["B"].price == D("1524.60")
+    # в кабинете поставили B дороже A — сделано, но предупреждение: лесенки здесь не получится
+    b_high = replace(B, participating=True, manual=True, current_price=D(1560), since=at(9))
+    st = by_key(lad.plan([A, b_high], [lad.Choice("A"), lad.Choice("B")], PRICE, th(), E3, S, NOW, planned=planned))
+    assert st["B"].binding == lad.BY_DONE and any("не ниже предыдущей ступени" in w for w in st["B"].warnings)
+    # Ozon сам добавил в A по 1 540 (manual=False) — не «сделано»: цена ступени по плану, сервис предложит изменить
+    a_auto = replace(A, participating=True, manual=False, current_price=D(1540), since=at(9))
+    st = by_key(lad.plan([a_auto, B], [lad.Choice("A"), lad.Choice("B")], PRICE, th(), E3, S, NOW, planned=planned))
+    assert st["A"].price == D(1545) and st["A"].binding != lad.BY_DONE
+
+
+def test_drop_reason_for_kept_plan_price():
+    """Цена ступени из сохранённого плана: причина перепада — та же, что задала её (здесь потолок Ozon)."""
+    low = promo("L", "Глубокая", (10,), (20,), 1450)
+    planned = {"A": D(1545), "L": D(1450)}
+    st = by_key(lad.plan([A, low], [lad.Choice("A"), lad.Choice("L")], PRICE, th(), E3, S, NOW, planned=planned))
+    assert st["L"].binding == lad.BY_PLAN
+    assert st["L"].warnings == [
+        "Перепад с предыдущей ступени — 95 ₽ (6,15 %), больше шага 3 %: Ozon разрешает в этой акции не выше 1 450 ₽."
+    ]
