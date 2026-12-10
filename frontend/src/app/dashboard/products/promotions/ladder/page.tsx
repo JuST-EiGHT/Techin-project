@@ -23,9 +23,9 @@ import {
   LADDER_HREF,
   STEP_STATUS,
   fmtDayMsk,
+  fmtEndDayMsk,
   fmtIsoDay,
   fmtMsk,
-  spansText,
   type ActionItem,
   type History,
   type Overview,
@@ -36,9 +36,10 @@ import {
   type Todo,
 } from '@/lib/promo-ladder'
 import type { PromoTerm } from '@/lib/promotions'
+import type { SyncStatus } from '@/lib/sync'
 import { useReturnState } from '@/lib/return-to'
 
-type Choice = { promotion_id: string; order: number | null; price: string | null }
+type Choice = { promotion_id: string; order: number | null; price: string | null; days: number | null }
 const PROMOTIONS = '/dashboard/products/promotions'
 
 export default function LadderPage() {
@@ -257,7 +258,7 @@ function whenText(t: Todo): string {
   const parts = []
   if (t.kind === 'join') {
     // очередь лесенки (правка 09.12): с какого дня входить — и до какого момента ещё можно
-    parts.push(`войти: ${t.enter_from ? `с ${fmtDayMsk(t.enter_from)}` : 'можно сейчас'}${t.deadline ? ` по ${fmtMsk(t.deadline)}` : ''}`)
+    parts.push(`войти: ${t.enter_day ? fmtIsoDay(t.enter_day) : 'можно сейчас'}${t.exit_day ? ` · выйти: ${fmtIsoDay(t.exit_day)}` : ''}`)
     if (t.best_before) parts.push(`начнётся сама ${fmtDayMsk(t.best_before)}`)
     return parts.join(' · ')
   }
@@ -269,7 +270,7 @@ function whenText(t: Todo): string {
 // ---------- конструктор товара ----------
 
 function choicesOf(plan: Plan): Choice[] {
-  return plan.steps.map((s) => ({ promotion_id: s.promotion_id, order: s.order, price: s.owner_price }))
+  return plan.steps.map((s) => ({ promotion_id: s.promotion_id, order: s.order, price: s.owner_price, days: s.days }))
 }
 
 function ProductLadder({ id, reload }: { id: string; reload: number }) {
@@ -454,6 +455,31 @@ const KIND_BADGE: Record<Todo['kind'], string> = {
   raise: 'подъём цены',
 }
 
+type Mark = { state: 'checking' | 'done' | 'no'; text: string }
+type DoneResult = { done: boolean; message: string; sync: string[]; sync_note: string | null }
+
+/** «Уже сделал в Ozon»: ждём, пока загрузятся акции (или цены), и перечитываем страницу — сделанное уходит из списка
+ *  (правка владельца 10.12.2026). Не дождались за 3 минуты — остаётся подпись «засчитано», данные подтянет «Обновить». */
+function waitSync(kinds: string[], since: number) {
+  let tries = 0
+  const tick = async () => {
+    tries += 1
+    try {
+      const s = (await api.get<SyncStatus>('/sync/status')).data
+      const mine = s.kinds.filter((k) => kinds.includes(k.kind))
+      const ready = mine.length > 0 && mine.every((k) => !k.running && k.last_success_at && Date.parse(k.last_success_at) >= since)
+      if (ready) {
+        window.dispatchEvent(new Event(DATA_UPDATED))
+        return
+      }
+    } catch {
+      // нет связи — попробуем ещё раз
+    }
+    if (tries < 60) window.setTimeout(tick, 3000)
+  }
+  window.setTimeout(tick, 2000)
+}
+
 function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend }: {
   plan: Plan
   picked: Set<string>
@@ -472,6 +498,31 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
   }
   const send = (list: Todo[]) =>
     onSend(list.map((t) => ({ product_id: plan.product.id, kind: t.kind, promotion_id: t.promotion_id })))
+  const [marks, setMarks] = useState<Record<string, Mark>>({})
+  const markDone = async (t: Todo) => {
+    const k = keyOf(t)
+    setMarks((m) => ({ ...m, [k]: { state: 'checking', text: 'Проверяем в Ozon…' } }))
+    const since = Date.now()
+    try {
+      const r = await api.post<DoneResult>('/promo-ladder/actions/done', {
+        product_id: plan.product.id,
+        kind: t.kind,
+        promotion_id: t.promotion_id,
+      })
+      const d = r.data
+      if (!d.done) {
+        setMarks((m) => ({ ...m, [k]: { state: 'no', text: d.message } }))
+        return
+      }
+      const tail = d.sync_note
+        ? ` Загрузить данные не вышло: ${d.sync_note} Нажмите «Обновить» вверху страницы позже.`
+        : ' Загружаем данные из Ozon — действие пропадёт из списка само.'
+      setMarks((m) => ({ ...m, [k]: { state: 'done', text: `Засчитано. ${d.message}${tail}` } }))
+      if (!d.sync_note) waitSync(d.sync, since)
+    } catch (err) {
+      setMarks((m) => ({ ...m, [k]: { state: 'no', text: errorMessage(err) } }))
+    }
+  }
   return (
     <Panel
       title="Что сделать"
@@ -531,12 +582,35 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                   </div>
                   <div className="mt-0.5 text-sm text-muted">{t.reason}</div>
                   <TodoWhen t={t} />
+                  {marks[k] && (
+                    <p
+                      className={`mt-2 text-sm ${marks[k].state === 'done' ? 'text-ok' : marks[k].state === 'no' ? 'text-warn' : 'text-muted'}`}
+                      role="status"
+                      data-testid="ladder-todo-mark"
+                    >
+                      {marks[k].text}
+                    </p>
+                  )}
                 </div>
-                {ok && (
-                  <div className="col-start-3 sm:col-start-auto">
-                    <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
-                      {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
-                    </Button>
+                {(ok || t.sendable) && (
+                  <div className="col-start-3 flex flex-wrap items-center gap-2 sm:col-start-auto sm:flex-col sm:items-end">
+                    {ok && (
+                      <Button size="sm" variant={isEarly(t) ? 'ghost' : undefined} onClick={() => send([t])} data-testid="ladder-todo-send">
+                        {isEarly(t) ? 'Отправить раньше' : 'Отправить'}
+                      </Button>
+                    )}
+                    {t.sendable && marks[k]?.state !== 'done' && (
+                      <button
+                        type="button"
+                        className="text-sm text-accent hover:underline disabled:opacity-50"
+                        disabled={marks[k]?.state === 'checking'}
+                        onClick={() => markDone(t)}
+                        title="Сделали это сами в кабинете Ozon? Сервис проверит в Ozon и засчитает шаг — лесенка дальше пойдёт по плану."
+                        data-testid="ladder-todo-done"
+                      >
+                        Уже сделал в Ozon
+                      </button>
+                    )}
                   </div>
                 )}
               </li>
@@ -563,9 +637,9 @@ function TodoWhen({ t }: { t: Todo }) {
   const chips: { label: string; value: string; testid?: string }[] = []
   let note = ''
   if (t.kind === 'join') {
-    const from = fmtDayMsk(t.enter_from ?? new Date().toISOString())
-    chips.push({ label: 'Войти', value: t.deadline ? `с ${from} по ${fmtMsk(t.deadline)}` : `с ${from}` })
-    if (t.visible.length > 0) chips.push({ label: `Покупатель увидит ${rub(t.price)}`, value: spansText(t.visible), testid: 'ladder-todo-visible' })
+    // правка 10.12: только «войти» и «выйти» — окна ступеней идут друг за другом, не налезая
+    chips.push({ label: 'Войти', value: t.enter_day ? fmtIsoDay(t.enter_day) : fmtDayMsk(t.enter_from ?? new Date().toISOString()), testid: 'ladder-todo-enter' })
+    if (t.exit_day) chips.push({ label: 'Выйти', value: fmtIsoDay(t.exit_day), testid: 'ladder-todo-exit' })
     if (t.best_before) note = `акция начнётся ${fmtDayMsk(t.best_before)} — войти заранее можно, цена до начала не действует`
   } else if (t.kind === 'raise') {
     chips.push({ label: `Шаг ${t.step_no} из ${t.steps_total}`, value: t.ready ? 'сейчас' : `не раньше ${fmtMsk(t.due_at)}` })
@@ -596,9 +670,11 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
   const floor = plan.thresholds ? Number(plan.thresholds.floor) : null
   const others = plan.promos.filter((p) => !steps.has(p.promotion_id))
   const toggle = (id: string) =>
-    onChange(choices.some((c) => c.promotion_id === id) ? choices.filter((c) => c.promotion_id !== id) : [...choices, { promotion_id: id, order: null, price: null }])
+    onChange(choices.some((c) => c.promotion_id === id) ? choices.filter((c) => c.promotion_id !== id) : [...choices, { promotion_id: id, order: null, price: null, days: null }])
   const setPrice = (id: string, price: string | null) =>
     onChange(choices.map((c) => (c.promotion_id === id ? { ...c, price } : c)))
+  const setDays = (id: string, days: number | null) =>
+    onChange(choices.map((c) => (c.promotion_id === id ? { ...c, days } : c)))
   const move = (s: Step, dir: -1 | 1) => {
     const group = plan.steps.filter((x) => x.group === s.group && x.role === 'booster').sort((a, b) => a.position - b.position)
     const i = group.findIndex((x) => x.promotion_id === s.promotion_id)
@@ -619,7 +695,8 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
           ниже предыдущей ступени на {Number(plan.settings.step_pct)}–{Number(plan.settings.step_max_pct)} %. Цена в акции не выше
           цены входа Ozon и всегда ниже цены без скидок; ниже нижней границы — нельзя. Покупатель видит самую низкую цену из
           акций, поэтому ступени входят по очереди: следующая — когда предыдущая продержалась {plan.settings.hold_days} дн.
-          (короткая акция — сколько идёт). Не успеть войти до заморозки или конца акции — «не помещается».
+          (короткая акция — сколько идёт; у ступени можно задать свои дни — в пределах дат акции). «Выйти» — последний день
+          ступени: на следующий день входит следующая. Не успеть войти до заморозки или конца акции — «не помещается».
         </HelpTip>
       }
       testid="ladder-steps"
@@ -646,6 +723,7 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
                 busy={busy}
                 onToggle={toggle}
                 onPrice={setPrice}
+                onDays={setDays}
                 onMove={move}
                 onTerms={() => setTermsOf(s.promotion_id)}
               />
@@ -709,7 +787,7 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
         {title}
       </Link>
       <div className="text-xs text-muted">
-        {fmtDayMsk(start)} – {fmtDayMsk(end)}
+        {fmtDayMsk(start) === fmtEndDayMsk(end) ? fmtDayMsk(start) : `${fmtDayMsk(start)} – ${fmtEndDayMsk(end)}`}
         {freeze && ` · заморозка ${fmtMsk(freeze)}`}
       </div>
     </>
@@ -718,37 +796,74 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
 
 /** Когда ступень: войти с … по … и когда её цена — цена покупателя (правка 09.12). */
 function StepWhen({ s }: { s: Step }) {
-  if (!s.enter_day) return null
+  if (s.status === 'no_fit')
+    return (
+      <div className="mt-1 text-xs text-warn" data-testid="ladder-step-when">
+        не помещается: очередь до неё дойдёт, когда акция уже закончится — уменьшите дни у ступеней перед ней
+      </div>
+    )
+  if (!s.enter_day)
+    return s.status === 'forbidden' || s.status === 'frozen' || s.status === 'ended' ? (
+      <div className="mt-1 text-xs text-muted" data-testid="ladder-step-when">
+        не входить — причина справа
+      </div>
+    ) : null
+  // правка 10.12: только «войти» и «выйти»; следующая ступень входит на следующий день после «выйти»
   return (
-    <div className="mt-1 space-y-0.5 text-xs text-muted" data-testid="ladder-step-when">
-      {s.participating ? (
-        <div>
-          участвует с <span className="font-semibold tabular-nums text-fg">{fmtIsoDay(s.enter_day)}</span>
-        </div>
-      ) : (
-        <div>
-          войти:{' '}
-          <span className="whitespace-nowrap font-semibold tabular-nums text-fg">
-            с {fmtIsoDay(s.send_from ?? s.enter_day)}
-            {s.enter_to && ` по ${fmtMsk(s.enter_to)}`}
-          </span>
-        </div>
-      )}
-      {s.visible.length > 0 && (
-        <div>
-          цена покупателя: <span className="font-semibold tabular-nums text-fg">{spansText(s.visible)}</span>
-        </div>
+    <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted" data-testid="ladder-step-when">
+      <span className="whitespace-nowrap">
+        {s.participating ? 'участвует с' : 'войти:'}{' '}
+        <span className="font-semibold tabular-nums text-fg" data-testid="ladder-step-enter">{fmtIsoDay(s.enter_day)}</span>
+      </span>
+      {s.exit_day && (
+        <span className="whitespace-nowrap">
+          выйти: <span className="font-semibold tabular-nums text-fg" data-testid="ladder-step-exit">{fmtIsoDay(s.exit_day)}</span>
+        </span>
       )}
     </div>
   )
 }
 
-function StepLine({ s, plan, busy, onToggle, onPrice, onMove, onTerms }: {
+function DaysInput({ s, busy, hold, onDays }: { s: Step; busy: boolean; hold: number; onDays: (id: string, days: number | null) => void }) {
+  const [v, setV] = useState(s.days ? String(s.days) : '')
+  useEffect(() => setV(s.days ? String(s.days) : ''), [s.days])
+  const commit = () => {
+    const n = v.trim() ? Math.round(Number(v)) : null
+    const days = n !== null && Number.isFinite(n) && n >= 1 ? Math.min(n, 365) : null
+    if (days !== s.days) onDays(s.promotion_id, days)
+    else setV(s.days ? String(s.days) : '')
+  }
+  return (
+    <label className="mt-1 flex items-center gap-1 text-xs text-muted">
+      <input
+        value={v}
+        onChange={(e) => setV(e.target.value.replace(/[^0-9]/g, ''))}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === 'Enter' && commit()}
+        placeholder={String(hold)}
+        inputMode="numeric"
+        disabled={busy}
+        className="h-7 w-12 rounded-lg border border-line bg-card px-2 text-right tabular-nums text-fg"
+        aria-label={`Сколько дней держится «${s.title}»`}
+        data-testid="ladder-step-days"
+      />
+      дн.
+      <HelpTip label="Сколько дней держится ступень">
+        Сколько дней цена этой акции — цена покупателя, прежде чем войти в следующую, более дешёвую. Пусто — как в «Настройках
+        лесенки» ({hold} дн.); последняя ступень цикла без своих дней держится до конца акции. Больше конца акции Ozon не
+        получится: ступень закончится вместе с акцией.
+      </HelpTip>
+    </label>
+  )
+}
+
+function StepLine({ s, plan, busy, onToggle, onPrice, onDays, onMove, onTerms }: {
   s: Step
   plan: Plan
   busy: boolean
   onToggle: (id: string) => void
   onPrice: (id: string, price: string | null) => void
+  onDays: (id: string, days: number | null) => void
   onMove: (s: Step, dir: -1 | 1) => void
   onTerms: () => void
 }) {
@@ -775,6 +890,7 @@ function StepLine({ s, plan, busy, onToggle, onPrice, onMove, onTerms }: {
           {s.role === 'anchor' ? `Якорь цикла ${s.group}` : `Усиливающая · ступень ${s.position}`}
         </div>
         <StepWhen s={s} />
+        {(s.enter_day || s.status === 'no_fit') && <DaysInput s={s} busy={busy} hold={plan.settings.hold_days} onDays={onDays} />}
         {s.role === 'booster' && group.length > 1 && (
           <div className="mt-1 flex gap-1">
             <Button size="sm" variant="ghost" disabled={busy || s.position === 2} onClick={() => onMove(s, -1)} aria-label="Раньше">

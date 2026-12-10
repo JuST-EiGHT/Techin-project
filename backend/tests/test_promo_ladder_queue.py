@@ -5,6 +5,7 @@
 Без очереди все ступени, идущие внахлёст, складывались в одну цену — самую низкую."""
 from datetime import date, datetime
 from decimal import Decimal as D
+from itertools import pairwise
 
 from app.engine import promo_ladder as lad
 
@@ -186,3 +187,71 @@ def test_drop_reason_for_kept_plan_price():
     assert st["L"].warnings == [
         "Перепад с предыдущей ступени — 95 ₽ (6,15 %), больше шага 3 %: Ozon разрешает в этой акции не выше 1 450 ₽."
     ]
+
+
+def test_one_day_promo_ending_at_midnight():
+    """Правка 10.12: Ozon заканчивает однодневную акцию в 00:00 следующего дня. Её день — 12.12, а не 13.12:
+    якорь с 10.12 держится до 13.12 — «12.12» не помещается (раньше сервис предлагал «войти с 13.12 по 13.12, 00:00»)."""
+    now = datetime(2026, 12, 10, 12, 0, tzinfo=MSK)
+    one = lad.Promo("D", "12.12 — только один день!", at(12), at(13), max_price=D(1600))
+    assert one.end_day == date(2026, 12, 12)
+    assert lad.Promo("X", "x", at(12), at(12, end=True), max_price=D(1600)).end_day == date(2026, 12, 12)
+    st = by_key(lad.plan([A, one], [lad.Choice("A"), lad.Choice("D")], PRICE, th(), E3, S, now))
+    assert st["A"].enter_day == date(2026, 12, 10)
+    d = st["D"]
+    assert d.status == lad.NO_FIT and d.enter_day is None and d.enter_to is None
+    assert any("Не помещается" in w and "с 13.12" in w for w in d.warnings), d.warnings
+
+
+# --- правка 10.12.2026: только «войти» и «выйти», окна без наложения, свои дни у ступени ---
+
+
+def test_exit_day_windows_do_not_overlap():
+    """«Выйти» — накануне входа следующей ступени; последняя — до конца своей акции."""
+    t = th()
+    steps = lad.plan(ALL, lad.recommend(ALL, PRICE, t, E3, S, NOW), PRICE, t, E3, S, NOW)
+    queued = [s for s in steps if s.enter_day]
+    assert [(s.promo.key, s.enter_day, s.exit_day) for s in queued] == [
+        ("A", date(2026, 12, 9), date(2026, 12, 11)),
+        ("D", date(2026, 12, 12), date(2026, 12, 12)),
+        ("B", date(2026, 12, 13), date(2026, 12, 15)),
+        ("C", date(2026, 12, 16), date(2026, 12, 18)),
+        ("F", date(2026, 12, 19), date(2026, 12, 21)),
+        ("G", date(2026, 12, 22), date(2026, 12, 24)),  # последняя — до конца «Суперфбустинга» 24.12
+    ]
+    for a, b in pairwise(queued):  # окна идут друг за другом, без наложения
+        assert a.exit_day < b.enter_day and (b.enter_day - a.exit_day).days == 1
+
+
+def test_own_days_move_next_steps():
+    """Свой срок ступени: B держится 5 дней — следующие сдвигаются; меньше настройки — тоже можно."""
+    t = th()
+    base = lad.recommend(ALL, PRICE, t, E3, S, NOW)
+    ch = [lad.Choice(c.key, c.order, c.price, {"B": 5, "A": 1}.get(c.key)) for c in base]
+    st = by_key(lad.plan(ALL, ch, PRICE, t, E3, S, NOW))
+    # A — 1 день, но «12.12» начнётся только 12.12: A остаётся ценой покупателя до 11.12 — без разрыва
+    assert (st["A"].enter_day, st["A"].exit_day, st["A"].days) == (date(2026, 12, 9), date(2026, 12, 11), 1)
+    assert (st["D"].enter_day, st["B"].enter_day, st["B"].exit_day) == (
+        date(2026, 12, 12), date(2026, 12, 13), date(2026, 12, 17))
+    assert st["C"].enter_day == date(2026, 12, 18)
+    assert not any(st[k].warnings for k in "AB")
+
+
+def test_own_days_capped_by_ozon_dates():
+    """Больше дат акции Ozon не получится: ступень кончается с акцией — с предупреждением."""
+    t = th()
+    base = lad.recommend(ALL, PRICE, t, E3, S, NOW)
+    ch = [lad.Choice(c.key, c.order, c.price, 10 if c.key == "G" else None) for c in base]
+    g = by_key(lad.plan(ALL, ch, PRICE, t, E3, S, NOW))["G"]
+    assert g.exit_day == date(2026, 12, 24) and g.days == 10
+    assert "Ozon проводит акцию до 24.12 — ступень продержится 3 дн., а не 10." in g.warnings
+
+
+def test_shorter_days_let_short_promo_fit():
+    """«12.12» по порядку цен не помещается; ступени перед ней по 1 дню — помещается."""
+    order = [lad.Choice(p.key) for p in ALL]
+    assert by_key(plan(order))["D"].status == lad.NO_FIT
+    short = [lad.Choice(p.key, days=1 if p.key in "ABC" else None) for p in ALL]
+    st = by_key(plan(short))
+    assert st["D"].status != lad.NO_FIT and st["D"].enter_day == date(2026, 12, 12)
+    assert (st["C"].enter_day, st["C"].exit_day) == (date(2026, 12, 11), date(2026, 12, 11))

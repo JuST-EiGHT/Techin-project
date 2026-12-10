@@ -179,7 +179,12 @@ class Promo:
 
     @property
     def end_day(self) -> date | None:
-        return self.end.astimezone(MSK).date() if self.end else None
+        """Последний день акции. Конец ровно в 00:00 — акция кончилась накануне (у Ozon «12.12 — только один день!»
+        идёт до 13.12 00:00: её день — 12.12, правка 10.12.2026)."""
+        if self.end is None:
+            return None
+        end = self.end.astimezone(MSK)
+        return (end - timedelta(microseconds=1)).date() if end.time() == time() else end.date()
 
     def ended(self, now: datetime) -> bool:
         return self.end is not None and self.end < now
@@ -201,6 +206,7 @@ class Choice:
     key: str
     order: int | None = None
     price: Decimal | None = None
+    days: int | None = None  # сколько дней держится ступень (правка 10.12); нет — «Настройки лесенки»
 
 
 @dataclass
@@ -227,6 +233,9 @@ class Step:
     send_from: date | None = None
     enter_to: datetime | None = None
     hold_until: date | None = None
+    # правка 10.12: до какого дня (включительно) ступень — цена покупателя; следующая входит на следующий день
+    exit_day: date | None = None
+    days: int | None = None  # свой срок ступени у владельца
 
     @property
     def usable(self) -> bool:
@@ -284,6 +293,7 @@ def plan(
     by_key = {p.key: p for p in promos}
     chosen = [by_key[c.key] for c in choices if c.key in by_key]
     owner = {c.key: c.price for c in choices if c.price is not None}
+    own_days = {c.key: c.days for c in choices if c.days}
     base_cap = price - CENT if price is not None and price > 0 else None
     step_share = 1 - s.step_pct / HUNDRED
     today = now.astimezone(MSK).date()
@@ -314,7 +324,8 @@ def plan(
             elif kept is not None and kept >= th.floor and (upper is None or kept <= upper) \
                     and (prev is None or kept < prev):
                 value, binding = kept, BY_PLAN
-            step = Step(p, g, role, pos, goal, upper, auto, mine, value, BY_OWNER if mine is not None else binding, OK)
+            step = Step(p, g, role, pos, goal, upper, auto, mine, value, BY_OWNER if mine is not None else binding, OK,
+                        days=own_days.get(p.key))
             _judge(step, prev, price, th, e, s, now, on_hand)
             _schedule(step, free, today, s, now)
             out.append(step)
@@ -322,7 +333,29 @@ def plan(
                 prev = step.price
                 if step.hold_until is not None:
                     free = max(free, step.hold_until)
+        _exits([st for st in out if st.group == g])
     return out
+
+
+def _exits(steps: list[Step]) -> None:
+    """Правка 10.12: окна ступеней не налезают друг на друга — ступень «выходит» накануне дня, когда входит следующая
+    (покупатель с этого дня видит цену следующей); последняя — свои дни владельца или до конца своей акции."""
+    queued = [st for st in steps if st.enter_day is not None]
+    for i, st in enumerate(queued):
+        nxt = queued[i + 1] if i + 1 < len(queued) else None
+        end = st.promo.end_day
+        if st.days and end is not None and st.enter_day + timedelta(days=st.days - 1) > end:
+            st.warnings.append(f"Ozon проводит акцию до {day_text(end)} — ступень продержится "
+                               f"{(end - st.enter_day).days + 1} дн., а не {st.days}.")
+        if nxt is not None:
+            last = nxt.enter_day - timedelta(days=1)
+        elif st.days:
+            last = st.enter_day + timedelta(days=st.days - 1)
+        else:
+            last = end
+        if last is not None and end is not None:
+            last = min(last, end)
+        st.exit_day = max(last, st.enter_day) if last is not None else None
 
 
 def _schedule(step: Step, free: date, today: date, s: Settings, now: datetime) -> None:
@@ -333,7 +366,8 @@ def _schedule(step: Step, free: date, today: date, s: Settings, now: datetime) -
     if p.ended(now):
         return
     end_after = p.end_day + timedelta(days=1) if p.end_day is not None else None
-    hold = timedelta(days=s.hold_days)
+    days = step.days or s.hold_days
+    hold = timedelta(days=days)
     if p.participating:  # уже вошли: ступень держится от дня, с которого участвует
         seen = max(x for x in (p.since.astimezone(MSK).date() if p.since else today, p.start_day) if x is not None)
         step.enter_day = seen
@@ -344,12 +378,13 @@ def _schedule(step: Step, free: date, today: date, s: Settings, now: datetime) -
     day = max(today, p.start_day or today, free)
     send = today if p.start_day is not None and p.start_day == day and day > today else day
     deadline = p.freeze or p.end
-    if deadline is not None and max(now, datetime.combine(send, time(), MSK)) >= deadline:
+    late = p.end_day is not None and day > p.end_day  # очередь — уже после последнего дня акции
+    if late or (deadline is not None and max(now, datetime.combine(send, time(), MSK)) >= deadline):
         step.status = NO_FIT
         step.warnings.append(
             f"Не помещается в лесенку: очередь этой ступени — с {day_text(day)} (каждая ступень держится "
             f"{s.hold_days} дн.), а войти в акцию можно только до {deadline.astimezone(MSK):%d.%m %H:%M}. Поменяйте "
-            "порядок или уберите акцию из плана.")
+            "порядок, уберите акцию из плана или уменьшите дни у ступеней перед ней.")
         return
     step.enter_day, step.send_from, step.enter_to = day, send, deadline
     step.hold_until = min(x for x in (day + hold, end_after) if x is not None)
@@ -584,6 +619,7 @@ class Todo:
     due_at: datetime | None = None  # подъём: не раньше (раньше нельзя)
     enter_day: date | None = None  # вход: с какого дня ступень — цена покупателя (очередь лесенки)
     enter_from: datetime | None = None  # вход: по лесенке — не раньше (раньше можно, с предупреждением)
+    exit_day: date | None = None  # последний день ступени (правка 10.12)
     urgent: bool = False
     deep: bool = False  # акция ниже якоря / после конца цикла
     step_no: int | None = None  # подъём: шаг k из N
@@ -709,6 +745,7 @@ def todos(
             out.append(Todo(JOIN, p.key, f"Войти в «{p.title}» по {rub(st.price)}",
                             f"Ступень {st.position} цикла {st.group} ({role}); маржа {_pct(st.margin)}.",
                             price=st.price, deadline=deadline, best_before=best, enter_day=st.enter_day,
+                            exit_day=st.exit_day,
                             enter_from=datetime.combine(st.send_from, time(), MSK) if later else None,
                             urgent=not later and (_soon(deadline, now) or _soon(best, now))))
         elif p.current_price is not None and abs(p.current_price - st.price) >= CENT:

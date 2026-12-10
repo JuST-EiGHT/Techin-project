@@ -515,3 +515,86 @@ async def test_early_join_warns_not_blocks(sessions, client, tokens, ozon):
     title_a = steps[A]["title"]
     assert f"(«{title_a}» " in early and early.count("«") == 1, early  # только якорь этого цикла
     assert ozon.writes == []
+
+
+async def test_mark_done_in_cabinet_checks_ozon(sessions, client, tokens, ozon, no_celery):
+    """Правка 10.12: «Уже сделал в Ozon» — сервис сверяет действие со свежими данными Ozon. Ozon подтвердил — запись
+    «сделано в кабинете» и загрузка акций; не подтвердил — ничего не записано, понятная причина. В Ozon — ничего."""
+    env = await ready(sessions, client, tokens, ozon)
+    await save(client, tokens, env, [A, B])
+    body = {"product_id": env["p"][2001], "kind": "join", "promotion_id": env["promo"][A]}
+
+    # ещё не вошёл: Ozon не показывает — не засчитано
+    r = await client.post(f"{L}/actions/done", json=body, headers=auth(tokens))
+    assert r.status_code == 200, r.text
+    assert r.json()["done"] is False and "пока не показывает" in r.json()["message"]
+    assert r.json()["sync"] == [] and no_celery == []
+
+    # вошёл в кабинете (сервис ещё не загружал акции) — Ozon подтверждает
+    ozon.members[A] = {2001: "1000"}
+    r = await client.post(f"{L}/actions/done", json=body, headers=auth(tokens))
+    res = r.json()
+    assert r.status_code == 200 and res["done"] is True, r.text
+    assert "в акции" in res["message"] and res["sync"] == ["promotions"]
+    assert [q[0] for q in no_celery] == ["promotions"]
+    assert ozon.writes == []
+    async with sessions() as s:
+        rows = (await s.execute(select(PromoLadderAction).where(PromoLadderAction.status == "outside"))).scalars().all()
+    assert len(rows) == 1 and rows[0].kind == "join" and rows[0].message.startswith("Сделано в кабинете Ozon")
+    async with sessions() as s:
+        logged = (await s.execute(select(AuditLog).where(AuditLog.path == f"{L}/actions/done"))).scalars().all()
+    assert len(logged) == 2  # журнал — и проверка, и отметка
+
+    # после загрузки акций действие уходит из «Что сделать»
+    await sync(sessions, env["user_id"])
+    todo = todo_of(await get_plan(client, tokens, env), env)
+    assert ("join", A) not in todo and ("update", A) not in todo
+
+    # действия больше нет — второй раз не отметить
+    r = await client.post(f"{L}/actions/done", json=body, headers=auth(tokens))
+    assert r.status_code == 409 and "обновите страницу" in r.json()["detail"]
+
+
+def test_done_in_ozon_by_kind():
+    """Что считается сделанным: вход — товар в акции; цена в акции — ровно по плану; выход — не в акции; подъём — цена
+    без скидок не ниже шага."""
+    j = svc.lad.Todo(svc.lad.JOIN, "a", "Войти", "", price=D(500))
+    u = svc.lad.Todo(svc.lad.UPDATE, "a", "Изменить цену", "", price=D(1540))
+    lv = svc.lad.Todo(svc.lad.LEAVE, "a", "Выйти", "")
+    rs = svc.lad.Todo(svc.lad.RAISE, None, "Поднять", "", price=D(1700))
+    inside = {"price": "1586.00", "promo": {"participating": True, "price": "1586.00"}}
+    out = {"price": "1586.00", "promo": {"participating": False, "price": None}}
+    assert svc.done_in_ozon(j, "Распродажа", inside)[0] and not svc.done_in_ozon(j, "Распродажа", out)[0]
+    ok, why = svc.done_in_ozon(u, "Бустинг", inside)
+    assert not ok and "1 586" in why and "1 540" in why and "своей ценой ступени" in why
+    assert svc.done_in_ozon(u, "Бустинг", {"promo": {"participating": True, "price": "1540.00"}})[0]
+    assert svc.done_in_ozon(lv, "Б", out)[0] and svc.done_in_ozon(lv, "Б", {"promo": None})[0]
+    assert not svc.done_in_ozon(lv, "Б", inside)[0]
+    assert not svc.done_in_ozon(rs, "", inside)[0] and svc.done_in_ozon(rs, "", {"price": "1700.00"})[0]
+
+
+async def test_mark_done_other_store(sessions, client, tokens, ozon):
+    """Чужой товар не отметить."""
+    env = await ready(sessions, client, tokens, ozon)
+    body = {"product_id": str(uuid.uuid4()), "kind": "join", "promotion_id": env["promo"][A]}
+    r = await client.post(f"{L}/actions/done", json=body, headers=auth(tokens))
+    assert r.status_code == 404
+
+
+async def test_own_days_saved_with_plan(sessions, client, tokens, ozon):
+    """Правка 10.12: свой срок ступени уходит в расчёт и хранится в версии плана; у ступеней — «войти» и «выйти»."""
+    env = await ready(sessions, client, tokens, ozon)
+    body = {"steps": [{"promotion_id": env["promo"][A]}, {"promotion_id": env["promo"][B], "days": 2}]}
+    calc = (await client.post(f"{L}/products/{env['p'][2001]}/calculate", json=body, headers=auth(tokens))).json()
+    st = by_promo(calc, env)
+    assert st[B]["days"] == 2 and st[A]["days"] is None
+    assert st[A]["exit_day"] is not None and st[A]["exit_day"] < st[B]["enter_day"]
+    r = await client.post(f"{L}/products/{env['p'][2001]}/save", json=body, headers=auth(tokens))
+    assert r.status_code == 200, r.text
+    again = by_promo(await get_plan(client, tokens, env), env)
+    assert again[B]["days"] == 2 and again[B]["exit_day"] == st[B]["exit_day"]
+    todo = todo_of(await get_plan(client, tokens, env), env)
+    assert todo[("join", A)]["exit_day"] == st[A]["exit_day"]
+    bad = await client.post(f"{L}/products/{env['p'][2001]}/calculate",
+                            json={"steps": [{"promotion_id": env["promo"][A], "days": 0}]}, headers=auth(tokens))
+    assert bad.status_code == 400  # проверка данных — единый формат ошибок проекта

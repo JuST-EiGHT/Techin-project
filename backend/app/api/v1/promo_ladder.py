@@ -10,16 +10,19 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.v1.sync import QUEUE_UNAVAILABLE, QueueUnavailable, queue_sync
 from app.db.session import get_db
 from app.engine import promo_ladder as lad
 from app.models.promo_ladder import PromoLadderAction
 from app.models.user import User
 from app.schemas.promo_ladder import (
+    ActionItemIn,
     ActionOut,
     ApplyIn,
     ApplyOut,
     CalculateIn,
     CloseIn,
+    DoneOut,
     HistoryOut,
     LadderSettings,
     LadderSettingsIn,
@@ -42,6 +45,7 @@ from app.schemas.promo_ladder import (
 from app.services import audit, promo_terms
 from app.services import promo_ladder as svc
 from app.services.stores import get_current_store
+from app.services.sync.runner import SyncAlreadyRunning
 from app.services.user_settings import get_settings
 
 router = APIRouter(prefix="/promo-ladder", tags=["promo-ladder"])
@@ -68,7 +72,7 @@ def _spans(seen: dict[str, list], key: str | None) -> list[Span]:
 def _todo(t: lad.Todo, now: datetime, seen: dict[str, list] | None = None) -> TodoOut:
     return TodoOut(kind=t.kind, promotion_id=_uuid(t.key), title=t.title, reason=t.reason, price=t.price,
                    current=t.current, old_price=t.old_price, deadline=t.deadline, best_before=t.best_before,
-                   due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from,
+                   due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from, exit_day=t.exit_day,
                    visible=_spans(seen or {}, t.key) if t.kind == lad.JOIN else [], urgent=t.urgent, deep=t.deep,
                    step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now))
 
@@ -115,7 +119,7 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
             status=st.status, margin=st.margin, profit=st.profit, discount_pct=st.discount_pct,
             whole_stock_profit=st.whole_stock_profit, warnings=st.warnings,
             highlights=terms.get(st.promo.key, ([], []))[1], enter_day=st.enter_day, send_from=st.send_from,
-            enter_to=st.enter_to, visible=_spans(seen, st.promo.key),
+            enter_to=st.enter_to, exit_day=st.exit_day, days=st.days, visible=_spans(seen, st.promo.key),
         ) for st in plan.steps],
         todo=[_todo(t, now, seen) for t in plan.todo],
         timeline=[SegmentOut(start=g.start, end=g.end, price=g.price, promotions=[uuid.UUID(k) for k in g.keys],
@@ -132,7 +136,7 @@ def action_out(r: PromoLadderAction) -> ActionOut:
 
 
 def _choices(data: CalculateIn) -> list[lad.Choice]:
-    return [lad.Choice(str(c.promotion_id), c.order, c.price) for c in data.steps]
+    return [lad.Choice(str(c.promotion_id), c.order, c.price, c.days) for c in data.steps]
 
 
 @router.get("", response_model=Overview)
@@ -226,6 +230,25 @@ async def preview_actions(data: PreviewIn, user: User = Depends(get_current_stor
     except svc.LadderError as exc:
         raise _fail(exc) from None
     return PreviewOut(**{**res, "items": [action_out(r) for r in res["items"]]})
+
+
+@router.post("/actions/done", response_model=DoneOut)
+async def mark_done(data: ActionItemIn, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """«Уже сделал в Ozon»: сверить действие со свежими данными Ozon и, если сделано, засчитать. В Ozon ничего не
+    отправляется; сделанное — загрузка акций (или цен), чтобы «Что сделать» пересчиталось."""
+    try:
+        res = await svc.mark_done(db, user.id, svc.Item(data.product_id, data.kind, data.promotion_id))
+    except svc.LadderError as exc:
+        raise _fail(exc) from None
+    note = None
+    for kind in res["sync"]:
+        try:
+            await queue_sync(db, user.id, kind)
+        except SyncAlreadyRunning:
+            pass  # уже загружается — подхватит
+        except QueueUnavailable:
+            note = QUEUE_UNAVAILABLE
+    return DoneOut(**res, sync_note=note)
 
 
 @router.post("/actions/apply", response_model=ApplyOut)

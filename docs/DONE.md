@@ -4615,3 +4615,32 @@ Premium). Решения владельца: подписок нет — уча�
   автодобавление — не выполнено, причина перепада; в тесте автодобавления фейковый Ozon теперь отдаёт `add_mode: AUTO`
   (раньше любое участие считалось автодобавлением — смысл теста тот же).
 - `docs/PROMO_LADDER.md` § 13.
+
+## Правка 10.12.2026 — лесенка: «Уже сделал в Ozon», однодневные акции
+
+- «Уже сделал в Ozon» у действий «Что сделать»: `services/promo_ladder.mark_done` и `done_in_ozon` — сверка со свежими
+  данными Ozon (`_ozon_state`, как в предпросмотре); засчитано — запись `promo_ladder_actions` со статусом `outside`
+  (`models/promo_ladder.OUTSIDE`, без миграции — статус строкой; подъём — в цепочке `raise_states`), загрузка акций или
+  цен (`queue_sync`), событие ленты (`engine/event_feed.ACTIONS`); не засчитано — причина. `POST /promo-ladder/actions/done`,
+  `DoneOut`. Фронт — кнопка и строка итога в `TodoPanel`, после загрузки страница перечитывается (`waitSync` по
+  `/sync/status`); в истории — «сделано в кабинете Ozon».
+- Однодневная акция до 00:00 следующего дня: `Promo.end_day` — последний день; очередь после него — «не помещается»
+  (`_schedule`); под названием — один день (`fmtEndDayMsk`).
+- «цена покупателя» → «покупатель видит эту цену» с «?» (`StepWhen`), нет таких дней — так и написано.
+- Тесты: `test_mark_done_in_cabinet_checks_ozon`, `test_done_in_ozon_by_kind`, `test_mark_done_other_store`,
+  `test_one_day_promo_ending_at_midnight`. `docs/PROMO_LADDER.md` § 14.
+
+## Правка 10.12.2026 — лесенка: «войти» и «выйти», свои дни у ступени
+
+Запрос владельца: показывать только сроки «войти» и «выйти», без наложения; даты не пропадали после перестановки и
+добавления акций; срок ступени можно менять (больше и меньше дня) в пределах дат Ozon. `docs/PROMO_LADDER.md` § 15.
+
+- `engine/promo_ladder.py`: `Choice.days`, `Step.days`, `Step.exit_day`, `Todo.exit_day`; `_schedule` берёт свои дни
+  ступени вместо `hold_days`; `_exits` — «выйти» = накануне входа следующей, последняя — свои дни или конец акции, больше
+  конца акции — предупреждение.
+- Хранение: `promo_ladder_steps.owner_days` (миграция `20261210_ladder_step_days`), `saved_choices`, сохранение версии.
+- API: `ChoiceIn.days` (1–365), `StepOut.exit_day`, `days`, `TodoOut.exit_day`.
+- Экран (`ladder/page.tsx`): `StepWhen` — «войти / выйти» или причина, `DaysInput` — «N дн.» с «?», «Что сделать» —
+  плашки «Войти» и «Выйти», колонка списка товаров — так же.
+- Тесты: `test_promo_ladder_queue.py` (окна без наложения, свои дни, предел акции, короткая акция помещается),
+  `test_promo_ladder.py::test_own_days_saved_with_plan`.
