@@ -66,6 +66,17 @@ def group_of(type_name: str) -> str:
     return "other"
 
 
+REMOVAL_WORDS = ("вывоз", "утилизац")  # вывоз и утилизация остатков со склада — не расход на продажу
+
+
+def is_removal(type_name: str) -> bool:
+    """Вывоз или утилизация остатков со склада («Вывоз товара со склада силами Ozon: Доставка курьером», «Подготовка
+    товара к вывозу»): разовый расход на остаток, а не на продажу. В «Прибыли по товарам» и P&L он остаётся в логистике и
+    прочем (это деньги, которые Ozon удержал), а в расчёт цены на штуку не идёт (решение владельца 14.12.2026)."""
+    t = norm(type_name)
+    return any(w in t for w in REMOVAL_WORDS)
+
+
 def is_sales(type_name: str) -> bool:
     """Строка «Продаж» Ozon: выручка, баллы за скидки, программы партнёров — цена продавца по частям."""
     return norm(type_name) in SALES_TYPES
@@ -100,6 +111,8 @@ class ProductRow:
     storage: Decimal = ZERO  # хранение с артикулом и доля строки магазина по отчёту о размещении
     storage_by_report: Decimal = ZERO  # из него — по отчёту Ozon о размещении
     other: Decimal = ZERO
+    removal: Decimal = ZERO  # из логистики и прочего — вывоз и утилизация остатков со склада (в цену штуки не идёт)
+    removal_logistics: Decimal = ZERO  # из них в логистике — вычитается из логистики в расчёте цены
     total: Decimal = ZERO  # начислено Ozon по товару (все его строки)
     by_posting: Decimal = ZERO  # из них отнесено по номеру отправления
     cost: Decimal | None = None  # себестоимость проданного (с НДС или без — cost_basis), точная
@@ -238,6 +251,10 @@ def compute(
         row.by_type[ln.type_name] = row.by_type.get(ln.type_name, ZERO) + amount
         if group != "revenue":
             setattr(row, group, getattr(row, group) + amount)
+            if is_removal(ln.type_name):
+                row.removal += amount
+                if group == "logistics":
+                    row.removal_logistics += amount
         if is_sales(ln.type_name) and amount > 0:
             row.sales += amount
 

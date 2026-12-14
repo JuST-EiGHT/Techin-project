@@ -83,6 +83,7 @@ class Facts:
     trips: calc.Trips | None = None
     per_sale: calc.PerSale | None = None
     storage_total: Decimal | None = None  # хранение товара за окно по отчёту, ₽
+    removal: Decimal = Decimal(0)  # вывоз со склада за окно, ₽ — не вошёл в логистику на продажу (14.12.2026)
 
 
 @dataclass(frozen=True)
@@ -333,14 +334,15 @@ async def load_logistics(
         if shop.per_unit is None and totals["qty"] > 0:
             qty, un = totals["qty"], data["unallocated"].get("by_group") or {}
             sales = _d(totals.get("sales"))
-            shop = Logistics(_unit(totals["logistics"], qty), "shop", days, qty)
+            logistics = str(_d(totals["logistics"]) - _d(totals.get("removal_logistics")))  # без вывоза со склада
+            shop = Logistics(_unit(logistics, qty), "shop", days, qty)
             back = str(_d(totals.get("returns")) + _d(un.get("returns")))
             shop_facts = ShopFacts(
                 days=days, qty=qty, returns=_unit(back, qty),
                 storage=_unit(str(_d(totals.get("storage")) + _d(un.get("storage"))), qty),
                 ads_pct=_share(_d(totals.get("ads")) + _d(un.get("ads")), sales),
                 unattributed_ads_pct=_share(_d(un.get("ads")), sales), storage_by_report=by_report,
-                trips=_trips(qty, totals.get("not_bought", 0), totals.get("returned_qty", 0), totals["logistics"], back),
+                trips=_trips(qty, totals.get("not_bought", 0), totals.get("returned_qty", 0), logistics, back),
             )
     by_offer: dict[str, Logistics] = {}
     facts: dict[str, Facts] = {}
@@ -348,7 +350,9 @@ async def load_logistics(
         days = WINDOWS[0] if enough(offer) else max(windows)  # мало отправок за 30 дней — самое длинное окно
         item, by_report = windows[days]
         qty = item["qty"]
-        trips = _trips(qty, item.get("not_bought", 0), item.get("returned_qty", 0), item["logistics"], item.get("returns"))
+        removal = max(-_d(item.get("removal_logistics")), Decimal(0))  # вывоз со склада — не расход на продажу
+        forward = _d(item["logistics"]) + removal
+        trips = _trips(qty, item.get("not_bought", 0), item.get("returned_qty", 0), forward, item.get("returns"))
         ps = calc.per_sale(trips, shop_facts.trips)
         by_offer[offer] = Logistics(ps.logistics, "product", days, qty)
         storage_total = max(-_d(item.get("storage")), Decimal(0)) if by_report else None
@@ -358,7 +362,7 @@ async def load_logistics(
             ads_pct=_share(_d(item.get("ads")), _d(item.get("sales"))),
             not_bought=trips.not_bought, returned=trips.returned,
             buyout_pct=Decimal(item["buyout_pct"]) if item.get("buyout_pct") is not None else None,
-            trips=trips, per_sale=ps, storage_total=storage_total,
+            trips=trips, per_sale=ps, storage_total=storage_total, removal=removal,
         )
     return by_offer, shop, facts, shop_facts
 

@@ -53,6 +53,8 @@ def _logistics(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
     ps, t = f.per_sale, f.trips
     head = (f"Доставка до покупателя за {f.days} дн. (логистика, последняя миля, упаковка): {rub(t.forward)} за "
             f"{t.trips} {plural(t.trips, 'отправку', 'отправки', 'отправок')}: {rub(ps.per_trip)} за одну.")
+    if f.removal:
+        head += f" Вывоз со склада ({rub(f.removal)}) не считаем: это расход на остаток, а не на продажу."
     return f"{head} {_buyout(ps, t)}: {_n(ps.trips_per_sale)} отправки на одну продажу. " \
            f"{rub(ps.per_trip)} × {_n(ps.trips_per_sale)} ≈ {rub(amount)}."
 
