@@ -13,6 +13,7 @@
   unblock EMAIL                               снять блокировку входа после неудачных попыток
   resync EMAIL                                загрузить заново из Ozon данные всех магазинов аккаунта (90 дней)
   telegram-check [EMAIL] [--send]             почему не приходят уведомления в Telegram: настройки, связь, бот, чат
+  price-check EMAIL АРТИКУЛ                   из чего сложился расчёт цены товара: данные, разбор, начисления 30 и 90 дней
 
 Действия с пользователем пишутся в audit_log (action admin.*): журнал не меняется и не удаляется.
 """
@@ -334,6 +335,127 @@ async def supply_recs_check(db: AsyncSession, args, out, _ask) -> None:
                 f"{i['in_transit']} | {shown} | {i['to_order']}")
 
 
+PRICE_CHECK_FIELDS = (
+    ("qty", "продано, шт."), ("not_bought", "невыкуплено, шт."), ("returned_qty", "возвращено, шт."),
+    ("revenue", "выручка"), ("sales", "продажи (выручка + баллы + партнёры)"), ("commission", "комиссия"),
+    ("logistics", "логистика"), ("returns", "возвраты и невыкупы"), ("ads", "реклама"), ("storage", "хранение"),
+    ("other", "прочее"), ("total", "начислено Ozon"), ("cost", "себестоимость проданного"), ("profit", "прибыль"),
+    ("margin", "маржа, %"),
+)
+def _plain(value):
+    """Числа и словари — как в JSON-ответе API, без Decimal('…')."""
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{k}: {_plain(v)}" for k, v in value.items()) + "}"
+    return "—" if value is None else str(value)
+
+
+PRICE_CHECK_LINES = ("price", "commission", "acquiring", "ad", "extra", "logistics", "returns", "storage", "other",
+                     "cost", "vat", "income_tax", "profit")
+
+
+async def price_check(db: AsyncSession, args, out, _ask) -> None:
+    """Из чего сложился расчёт цены товара (правка 14.12.2026: «в расчёте цены каждая продажа в минус, а юнит-экономика
+    в плюс»): входные данные расчёта и откуда они, разбор при текущей цене с «?» каждой строки, окно начислений и
+    выкуп, «Прибыль по товарам» товара за 30 дней как на странице товара и за окна расчёта (30 и 90 дней), исходные
+    строки начислений товара за 90 дней. Только чтение: в базу ничего не пишет, в Ozon не ходит."""
+    from datetime import timedelta
+
+    from app.models.product import Product
+    from app.services import pricing, product_pnl, profit_analytics, stores
+    from app.services.pnl_service import PnLRequest
+    from app.services.sync.finance import today_msk
+
+    user = await _user(db, args.email)
+    store_names = await stores.names(db, user.id)
+    wanted = args.offer.strip().lower()
+    today = today_msk()
+    found = False
+    for store in await stores.stores_of(db, user, active_only=True):
+        product = (await db.execute(select(Product).where(
+            Product.user_id == store.id, func.lower(Product.offer_id) == wanted))).scalars().first()
+        if product is None:
+            continue
+        found = True
+        out(f"Магазин «{store_names.get(store.id) or store.store_name or store.id}», товар {product.offer_id} "
+            f"(SKU {product.ozon_sku}), {product.name or ''}")
+        out(f"Сегодня (МСК): {today.isoformat()}")
+
+        ctx = await pricing.load(db, store.id, [product])
+        snap = ctx.prices.get(product.id)
+        if snap is not None:
+            out(f"Последний снимок цен Ozon ({snap.snapshot_at:%Y-%m-%d %H:%M}): цена {snap.price}, до скидки "
+                f"{snap.old_price}, с акциями продавца {snap.marketing_price}, комиссия FBO {snap.commission_pct} %, "
+                f"эквайринг {snap.acquiring} ₽")
+        data = pricing.calculate(ctx, product)
+        inputs, result = data["inputs"], data["result"]
+        out("")
+        out("1. Входные данные расчёта цены и откуда они")
+        for key in ("cost", "supplier_vat", "commission_pct", "acquiring_pct", "ad_pct", "logistics", "returns",
+                    "storage", "other", "extra_pct", "target_margin_pct", "price"):
+            source = inputs["sources"].get(key) or (inputs["logistics_text"] if key == "logistics" else "")
+            out(f"   {key}: {inputs[key]}" + (f" — {source}" if source else ""))
+        out(f"   налог: {data['tax']['title']}; {' '.join(data['tax']['notes'])}".rstrip("; "))
+        out(f"   своё у товара: {_plain(inputs['saved'])}; для всех товаров: {_plain(inputs['for_all'])}; доп. % магазина: "
+            f"{inputs['shop_extra_pct']}; минимальная прибыль: {ctx.min_profit}")
+        out(f"   факт (окно): {_plain(inputs['facts'])}")
+        if data["missing"]:
+            out(f"   не хватает: {'; '.join(data['missing'])}")
+        f = ctx.facts.get(product.offer_id)
+        if f is not None and f.trips is not None and f.per_sale is not None:
+            t, ps = f.trips, f.per_sale
+            out(f"   окно {f.days} дн.: продано {t.sold}, невыкуп {t.not_bought}, возврат {t.returned}; доставка туда "
+                f"{t.forward} ₽, обратно {t.back} ₽; хранение по отчёту {f.storage_total}; реклама товара "
+                f"{f.ads_pct} % его продаж")
+            out(f"   на одну продажу: логистика {ps.logistics}, возвраты {ps.returns}; за отправку {ps.per_trip}, за "
+                f"невыкуп {ps.per_back}{' (средний по магазину)' if ps.per_back_shop else ''}; выкуп в расчёте "
+                f"{ps.buyout:.3f}, свой {ps.own_buyout:.3f}, магазина {ps.shop_buyout}; смешан с магазином: "
+                f"{'да' if ps.smoothed else 'нет'}")
+        sf = ctx.shop_facts
+        out(f"   магазин за {sf.days} дн.: продано {sf.qty}, возвраты на шт. {sf.returns}, хранение на шт. {sf.storage}, "
+            f"реклама {sf.ads_pct} % (из неё без товара {sf.unattributed_ads_pct} %), хранение по отчёту: "
+            f"{'да' if sf.storage_by_report else 'нет'}")
+        out("")
+        out("2. Разбор при текущей цене (как в «Расчёте цены»)")
+        if result is None:
+            out("   расчёта нет — не хватает данных (см. выше)")
+        else:
+            out(f"   минимальная {result['min_price']} {result['min_error'] or ''}; целевая {result['target_price']} "
+                f"{result['target_error'] or ''}; с минимальной прибылью {result['floor_price']}")
+            cur = result["current"] or {}
+            for key in PRICE_CHECK_LINES:
+                if cur.get(key) is None or (cur[key] == 0 and key not in ("price", "profit")):
+                    continue
+                out(f"   {key}: {cur[key]}" + (f"  ? {result['explain'][key]}" if key in result["explain"] else ""))
+            out(f"   маржа: {cur.get('margin')} %")
+
+        windows = (("как на странице товара", today - timedelta(days=29), today),
+                   ("окно расчёта 30 дн.", today - timedelta(days=30), today - timedelta(days=1)),
+                   ("окно расчёта 90 дн.", today - timedelta(days=90), today - timedelta(days=1)))
+        out("")
+        out("3. «Прибыль по товарам» этого товара")
+        for title, lo, hi in windows:
+            pnl = await product_pnl.compute(db, store.id, PnLRequest(lo, hi))
+            item = next((i for i in pnl["items"] if i["offer_id"].lower() == wanted), None)
+            out(f"   {title} ({lo.isoformat()} — {hi.isoformat()}), источник {pnl['data_source']}:")
+            if item is None:
+                out("      строк начислений по товару нет")
+                continue
+            out("      " + "; ".join(f"{name}: {item.get(key)}" for key, name in PRICE_CHECK_FIELDS))
+            out(f"      по статьям: {_plain(item['by_type'])}")
+            out(f"      на 1 шт.: {_plain(item['per_unit'])}")
+        lo, hi = today - timedelta(days=90), today - timedelta(days=1)
+        lines = await profit_analytics.product_lines(db, store.id, lo, hi, product.offer_id)
+        out("")
+        out(f"4. Строки начислений товара за {lo.isoformat()} — {hi.isoformat()}: {lines['count']}, итого {lines['total']}")
+        out("   дата | статья | группа | сумма | шт. | отправление | как отнесено")
+        for ln in lines["lines"]:
+            how = "доля хранения по отчёту" if ln["by_report"] else ("по отправлению" if ln["via_posting"] else "")
+            out(f"   {ln['day']} | {ln['type_name']} | {ln['group']} | {ln['amount']} | {ln['quantity'] or ''} | "
+                f"{ln['posting_number'] or ''} | {how}")
+    if not found:
+        raise AdminError(f"товара с артикулом {args.offer} нет ни в одном магазине аккаунта")
+
+
 TG_HINT_NETWORK = (
     "Сервер не достаёт до Telegram (сеть хостинга или блокировка). Бот ждёт и пробует снова сам, но пока связи нет — "
     "уведомления не уходят. Что можно сделать: спросить хостинг, открыт ли доступ к api.telegram.org; или указать свой "
@@ -485,6 +607,7 @@ COMMANDS = {
     "create-user": create_user, "reset-password": reset_password, "invite": invite, "invites": invites,
     "revoke-invite": revoke_invite, "users": users, "deactivate": deactivate, "activate": activate, "unblock": unblock,
     "resync": resync, "supply-recs-check": supply_recs_check, "telegram-check": telegram_check,
+    "price-check": price_check,
 }
 
 
@@ -517,6 +640,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("email")
     c.add_argument("--limit", type=int, default=100, help="сколько товаров спросить (по умолчанию 100)")
     c.add_argument("--offer", action="append", help="артикул товара (можно несколько раз) — спросить только эти")
+    c = sub.add_parser("price-check", help="из чего сложился расчёт цены товара (только чтение)")
+    c.add_argument("email")
+    c.add_argument("offer", help="артикул товара")
     c = sub.add_parser("telegram-check", help="почему не приходят уведомления в Telegram (только чтение)")
     c.add_argument("email", nargs="?", help="только этот аккаунт (иначе — все подключённые)")
     c.add_argument("--send", action="store_true", help="отправить тестовое сообщение в подключённый чат")
