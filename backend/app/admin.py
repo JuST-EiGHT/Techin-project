@@ -339,7 +339,7 @@ PRICE_CHECK_FIELDS = (
     ("qty", "продано, шт."), ("not_bought", "невыкуплено, шт."), ("returned_qty", "возвращено, шт."),
     ("revenue", "выручка"), ("sales", "продажи (выручка + баллы + партнёры)"), ("commission", "комиссия"),
     ("logistics", "логистика"), ("returns", "возвраты и невыкупы"), ("ads", "реклама"), ("storage", "хранение"),
-    ("other", "прочее"), ("total", "начислено Ozon"), ("cost", "себестоимость проданного"), ("profit", "прибыль"),
+    ("other", "прочее"), ("removal", "из них вывоз со склада"), ("total", "начислено Ozon"), ("cost", "себестоимость проданного"), ("profit", "прибыль"),
     ("margin", "маржа, %"),
 )
 def _plain(value):
@@ -404,7 +404,7 @@ async def price_check(db: AsyncSession, args, out, _ask) -> None:
         if f is not None and f.trips is not None and f.per_sale is not None:
             t, ps = f.trips, f.per_sale
             out(f"   окно {f.days} дн.: продано {t.sold}, невыкуп {t.not_bought}, возврат {t.returned}; доставка туда "
-                f"{t.forward} ₽, обратно {t.back} ₽; хранение по отчёту {f.storage_total}; реклама товара "
+                f"{t.forward} ₽ (вывоз со склада {f.removal} ₽ не считаем), обратно {t.back} ₽; хранение по отчёту {f.storage_total}; реклама товара "
                 f"{f.ads_pct} % его продаж")
             out(f"   на одну продажу: логистика {ps.logistics}, возвраты {ps.returns}; за отправку {ps.per_trip}, за "
                 f"невыкуп {ps.per_back}{' (средний по магазину)' if ps.per_back_shop else ''}; выкуп в расчёте "
