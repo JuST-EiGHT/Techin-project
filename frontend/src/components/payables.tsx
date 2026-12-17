@@ -242,7 +242,7 @@ export function PayablesPage() {
           {!data.configured ? (
             <Panel testid="payables-empty">
               <EmptyState title="Загрузите первую поставку">
-                Документ поставщика в PDF — сборочный лист или накладная: из него возьмём № и дату, артикулы и количество.
+                Документ поставщика в PDF или Excel (.xls, .xlsx) — сборочный лист или накладная: из него возьмём № и дату, артикулы и количество.
                 Цена — из справочника себестоимости на дату поставки. Дальше сервис сам отмечает, что продано на Ozon.
               </EmptyState>
               <div className="flex justify-center pb-4">
@@ -771,7 +771,7 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (text
     <Modal title="Загрузить поставку" onClose={onClose}>
       <div className="space-y-4 text-sm" data-testid="upload-modal">
         <p className="text-muted">
-          Документ поставщика в PDF (сборочный лист, накладная) или шаблон «Поставки списком» в Excel / CSV. Сопоставляем
+          Документ поставщика в PDF или Excel (.xls, .xlsx) — сборочный лист, накладная — или шаблон «Поставки списком» в Excel / CSV. Сопоставляем
           только по артикулу; цену берём из справочника себестоимости на дату поставки. Сначала покажем, что получится.
         </p>
         <div className="flex flex-wrap items-center gap-3">
@@ -782,7 +782,7 @@ function UploadModal({ onClose, onSaved }: { onClose: () => void; onSaved: (text
           <input
             ref={pick}
             type="file"
-            accept=".pdf,.xlsx,.csv"
+            accept=".pdf,.xls,.xlsx,.csv"
             className="hidden"
             data-testid="upload-input"
             onChange={(e) => {
@@ -934,7 +934,7 @@ function TemplatePanel({ onUpload }: { onUpload: () => void }) {
     <details className="rounded-xl border border-line bg-card p-4" data-testid="lots-template">
       <summary className="cursor-pointer text-sm font-semibold">Поставки списком через Excel</summary>
       <p className="mt-2 text-sm text-muted">
-        Если документа в PDF нет или поставщик другой: «№ поставки», «Дата», «Артикул», «Количество» — по строке на артикул.
+        Если документа от поставщика нет или он другого вида: «№ поставки», «Дата», «Артикул», «Количество» — по строке на артикул.
         Шаблон с вашими поставками загружается обратно без ошибок.
       </p>
       <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2">

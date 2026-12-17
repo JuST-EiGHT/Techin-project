@@ -54,7 +54,8 @@ async def get_payables(
 @router.post("/lots/upload", response_model=UploadOut)
 async def upload_lots(
     request: Request,
-    file: UploadFile = File(..., description="Документ поставщика PDF или шаблон «Поставки списком» XLSX / CSV"),
+    file: UploadFile = File(..., description="Документ поставщика PDF / XLS / XLSX или шаблон «Поставки списком» "
+                                              "XLSX / XLS / CSV"),
     dry_run: bool = Query(True, description="true — только предпросмотр, false — сохранить"),
     sold_before: str | None = Form(None, description='JSON {"№|ГГГГ-ММ-ДД|артикул": штук} — «уже продано ранее»'),
     user: User = Depends(get_current_store),
@@ -162,7 +163,7 @@ async def lot_document(lot_id: uuid.UUID, user: User = Depends(get_current_store
     except svc.PayablesError as exc:
         raise _fail(exc) from exc
     ext = doc.file_name.rsplit(".", 1)[-1].lower() if "." in doc.file_name else "pdf"
-    media = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8"}.get(
+    media = {"pdf": "application/pdf", "csv": "text/csv; charset=utf-8", "xls": "application/vnd.ms-excel"}.get(
         ext, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return attachment(doc.content, media, doc.file_name, f"supplier-document.{ext}")
 
