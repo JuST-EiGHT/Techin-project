@@ -8,7 +8,6 @@ import { useParams } from 'next/navigation'
 import { Suspense, useCallback, useEffect, useState } from 'react'
 
 import { BackLink } from '@/components/back-link'
-import { Copyable } from '@/components/copy'
 import { AnalyticsFilters, CoverageNote, MetricsState, useAnalyticsFilter, useMetrics } from '@/components/analytics'
 import { FormError } from '@/components/AuthForm'
 import { DynamicsChart, KeyFigures } from '@/components/home'
@@ -90,7 +89,8 @@ function ProductPage() {
         <>
           <header className="space-y-3" data-testid="product-head">
             <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
-              <div className="min-w-0">
+              {/* basis-80 + flex-1: длинная строка артикулов переносится внутри, кнопки остаются справа */}
+              <div className="min-w-0 flex-1 basis-80">
                 <h1 className="break-words text-2xl font-semibold">{item.offer_id}</h1>
                 <p className="text-sm text-muted">
                   {item.name ?? 'Без названия'}
@@ -101,11 +101,9 @@ function ProductPage() {
                     </>
                   )}
                 </p>
-                {/* артикул, SKU и штрихкод — копируются, значок при наведении (как в таблицах) */}
-                <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-faint" data-testid="product-ids">
-                  <Copyable prefix="Артикул" value={item.offer_id} label="артикул" testid="copy-offer" />
-                  {item.ozon_sku && <Copyable prefix="SKU" value={item.ozon_sku} label="SKU" testid="copy-sku" />}
-                  {item.barcode && <Copyable prefix="ШК" value={item.barcode} label="штрихкод" testid="copy-barcode" />}
+                {/* одна строка: артикул, SKU, ID товара, штрихкод (копируются), «Открыть на Ozon» */}
+                <div className="mt-1" data-testid="product-ids">
+                  <IdLine data={data.detail} />
                 </div>
               </div>
               <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -123,7 +121,6 @@ function ProductPage() {
                 <span className="flex items-center empty:hidden" data-page-refresh />
               </div>
             </div>
-            <IdLine data={data.detail} />
             <ProblemList flags={item.flags} />
             <nav className="flex flex-wrap gap-2 text-sm" aria-label="Переходы по товару" data-testid="product-links">
               <Quick href="#calc">Расчёт цены</Quick>
