@@ -34,6 +34,10 @@ G = promo("G", "Суперфбустинг с доп. скидками", (16,), 
 ALL = [A, B, C, DD, F, G]
 
 
+# порядок владельца «по цене входа, якорь — A» (стрелками): A, B, C, «12.12», F, G
+BY_PRICE = [lad.Choice(k, order=n) for n, k in enumerate("ABCDFG", start=1)]
+
+
 def th():
     return lad.thresholds(E3, S)
 
@@ -53,8 +57,8 @@ def test_thresholds_example3():
 
 
 def test_queue_by_price_order_short_promo_does_not_fit():
-    """Порядок по цене входа: «12.12» дойдёт очередь только 18.12 — акция уже кончилась, ступень не помещается."""
-    st = by_key(plan([lad.Choice(p.key) for p in ALL]))
+    """Свой порядок владельца по цене входа: «12.12» дойдёт очередь только 18.12 — акция уже кончилась, не помещается."""
+    st = by_key(plan(BY_PRICE))
     assert [(k, st[k].position, st[k].price, st[k].enter_day) for k in "ABCFG"] == [
         ("A", 1, D("1545.00"), date(2026, 12, 9)),
         ("B", 2, D("1529.55"), date(2026, 12, 12)),  # акция с 10.12, но якорь держится 09–11.12
@@ -71,15 +75,16 @@ def test_queue_by_price_order_short_promo_does_not_fit():
 
 
 def test_recommend_moves_short_promo_earlier():
-    """Сервис ставит «12.12» сразу после якоря: так в лесенку входят все шесть ступеней."""
+    """Правка 17.12: якорь — самая дорогая по цене входа из идущих в начале (09.12 идут A 1 600 и C 1 650 — якорь C;
+    B 1 700 начнётся 10.12); «12.12» — сразу после якоря, иначе пропадёт; так в лесенку входят все шесть ступеней."""
     t = th()
     choices = lad.recommend(ALL, PRICE, t, E3, S, NOW)
     st = lad.plan(ALL, choices, PRICE, t, E3, S, NOW)
     assert [(s.promo.key, s.position, s.price, s.enter_day, s.send_from, s.hold_until) for s in st] == [
-        ("A", 1, D("1545.00"), date(2026, 12, 9), date(2026, 12, 9), date(2026, 12, 12)),
+        ("C", 1, D("1545.00"), date(2026, 12, 9), date(2026, 12, 9), date(2026, 12, 12)),
         ("D", 2, D("1529.55"), date(2026, 12, 12), date(2026, 12, 9), date(2026, 12, 13)),  # начнётся сама 12.12
         ("B", 3, D("1514.25"), date(2026, 12, 13), date(2026, 12, 13), date(2026, 12, 16)),
-        ("C", 4, D("1499.10"), date(2026, 12, 16), date(2026, 12, 16), date(2026, 12, 19)),
+        ("A", 4, D("1499.10"), date(2026, 12, 16), date(2026, 12, 16), date(2026, 12, 19)),
         ("F", 5, D("1480.00"), date(2026, 12, 19), date(2026, 12, 19), date(2026, 12, 22)),
         ("G", 6, D("1465.20"), date(2026, 12, 22), date(2026, 12, 22), date(2026, 12, 25)),
     ]
@@ -90,8 +95,8 @@ def test_recommend_moves_short_promo_earlier():
     todo = lad.todos(st, [], PRICE, None, t, E3, S, NOW)
     # «Что сделать» — по дню ступени, а не по крайнему сроку: список идёт по лесенке
     assert [(x.key, x.enter_day, x.ready(NOW)) for x in todo] == [
-        ("A", date(2026, 12, 9), True), ("D", date(2026, 12, 12), True), ("B", date(2026, 12, 13), False),
-        ("C", date(2026, 12, 16), False), ("F", date(2026, 12, 19), False), ("G", date(2026, 12, 22), False)]
+        ("C", date(2026, 12, 9), True), ("D", date(2026, 12, 12), True), ("B", date(2026, 12, 13), False),
+        ("A", date(2026, 12, 16), False), ("F", date(2026, 12, 19), False), ("G", date(2026, 12, 22), False)]
     d = todo[1]
     assert d.enter_from is None and d.best_before == at(12) and d.deadline == at(12, end=True)
     b = todo[2]
@@ -100,13 +105,13 @@ def test_recommend_moves_short_promo_earlier():
     # цена покупателя по дням: каждая ступень — свои дни, цена идёт вниз
     days = lad.timeline(st, todo, [], PRICE, t, NOW.date(), NOW)
     seen = lad.visible(days)
-    assert seen["A"][0] == (date(2026, 12, 9), date(2026, 12, 11))
+    assert seen["C"] == [(date(2026, 12, 9), date(2026, 12, 11))]
     assert seen["D"] == [(date(2026, 12, 12), date(2026, 12, 12))]
     assert seen["B"] == [(date(2026, 12, 13), date(2026, 12, 15))]
-    assert seen["C"] == [(date(2026, 12, 16), date(2026, 12, 18))]
+    assert seen["A"][0] == (date(2026, 12, 16), date(2026, 12, 18))
     assert seen["F"] == [(date(2026, 12, 19), date(2026, 12, 21)), (date(2026, 12, 25), date(2027, 1, 12))]
     assert seen["G"] == [(date(2026, 12, 22), date(2026, 12, 24))]
-    assert seen["A"][1][0] == date(2027, 1, 13)  # усиливающие кончились — снова якорь
+    assert seen["A"][1][0] == date(2027, 1, 13)  # новогодние кончились — снова «Эластичный» (идёт дольше всех)
     prices = [x.price for x in days[:16]]
     assert prices == sorted(prices, reverse=True)  # 09–24.12 цена только снижается
 
@@ -115,7 +120,7 @@ def test_without_queue_ladder_collapses():
     """Почему нужна очередь: при «1 дне» усиливающие, уже идущие с 07.12, на следующий же день опускают цену."""
     one = lad.Settings(hold_days=1)
     st = by_key(plan([lad.Choice(p.key) for p in ALL], s=one))
-    assert [st[k].enter_day for k in "ABC"] == [date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)]
+    assert [st[k].enter_day for k in "CBA"] == [date(2026, 12, 9), date(2026, 12, 10), date(2026, 12, 11)]
 
 
 def test_owner_order_and_participating_since():
@@ -157,24 +162,25 @@ def test_step_done_in_ozon_is_kept_and_plan_prices_hold():
     """Правка 10.12: ступень, в которую вошли сами в кабинете Ozon, — выполнена по цене в Ozon; не сделанные ступени
     держат цены сохранённого плана, пока те допустимы; автодобавление Ozon — не «сделано», цена по плану."""
     from dataclasses import replace
-    base = by_key(plan([lad.Choice("A"), lad.Choice("B"), lad.Choice("C")]))
+    abc = [lad.Choice(k, order=n) for n, k in enumerate("ABC", start=1)]
+    base = by_key(plan(abc))
     assert [base[k].price for k in "ABC"] == [D(1545), D("1529.55"), D("1514.25")]
     # вошли в A в кабинете по 1 540 — A сделана по 1 540; B и C держат цены плана (ниже 1 540 — допустимы)
     a_done = replace(A, participating=True, manual=True, current_price=D(1540), since=at(9))
     planned = {k: base[k].price for k in "ABC"}
-    st = by_key(lad.plan([a_done, B, C], [lad.Choice(k) for k in "ABC"], PRICE, th(), E3, S, NOW, planned=planned))
+    st = by_key(lad.plan([a_done, B, C], abc, PRICE, th(), E3, S, NOW, planned=planned))
     assert (st["A"].price, st["A"].binding) == (D(1540), lad.BY_DONE)
     assert [(st[k].price, st[k].binding) for k in "BC"] == [(D("1529.55"), lad.BY_PLAN), (D("1514.25"), lad.BY_PLAN)]
     # без сохранённого плана (пересчёт) — от цены в Ozon: 1 540 × 0,99
-    fresh = by_key(lad.plan([a_done, B, C], [lad.Choice(k) for k in "ABC"], PRICE, th(), E3, S, NOW))
+    fresh = by_key(lad.plan([a_done, B, C], abc, PRICE, th(), E3, S, NOW))
     assert fresh["B"].price == D("1524.60")
     # в кабинете поставили B дороже A — сделано, но предупреждение: лесенки здесь не получится
     b_high = replace(B, participating=True, manual=True, current_price=D(1560), since=at(9))
-    st = by_key(lad.plan([A, b_high], [lad.Choice("A"), lad.Choice("B")], PRICE, th(), E3, S, NOW, planned=planned))
+    st = by_key(lad.plan([A, b_high], abc[:2], PRICE, th(), E3, S, NOW, planned=planned))
     assert st["B"].binding == lad.BY_DONE and any("не ниже предыдущей ступени" in w for w in st["B"].warnings)
     # Ozon сам добавил в A по 1 540 (manual=False) — не «сделано»: цена ступени по плану, сервис предложит изменить
     a_auto = replace(A, participating=True, manual=False, current_price=D(1540), since=at(9))
-    st = by_key(lad.plan([a_auto, B], [lad.Choice("A"), lad.Choice("B")], PRICE, th(), E3, S, NOW, planned=planned))
+    st = by_key(lad.plan([a_auto, B], abc[:2], PRICE, th(), E3, S, NOW, planned=planned))
     assert st["A"].price == D(1545) and st["A"].binding != lad.BY_DONE
 
 
@@ -212,10 +218,10 @@ def test_exit_day_windows_do_not_overlap():
     steps = lad.plan(ALL, lad.recommend(ALL, PRICE, t, E3, S, NOW), PRICE, t, E3, S, NOW)
     queued = [s for s in steps if s.enter_day]
     assert [(s.promo.key, s.enter_day, s.exit_day) for s in queued] == [
-        ("A", date(2026, 12, 9), date(2026, 12, 11)),
+        ("C", date(2026, 12, 9), date(2026, 12, 11)),
         ("D", date(2026, 12, 12), date(2026, 12, 12)),
         ("B", date(2026, 12, 13), date(2026, 12, 15)),
-        ("C", date(2026, 12, 16), date(2026, 12, 18)),
+        ("A", date(2026, 12, 16), date(2026, 12, 18)),
         ("F", date(2026, 12, 19), date(2026, 12, 21)),
         ("G", date(2026, 12, 22), date(2026, 12, 24)),  # последняя — до конца «Суперфбустинга» 24.12
     ]
@@ -227,14 +233,14 @@ def test_own_days_move_next_steps():
     """Свой срок ступени: B держится 5 дней — следующие сдвигаются; меньше настройки — тоже можно."""
     t = th()
     base = lad.recommend(ALL, PRICE, t, E3, S, NOW)
-    ch = [lad.Choice(c.key, c.order, c.price, {"B": 5, "A": 1}.get(c.key)) for c in base]
+    ch = [lad.Choice(c.key, c.order, c.price, {"B": 5, "C": 1}.get(c.key)) for c in base]
     st = by_key(lad.plan(ALL, ch, PRICE, t, E3, S, NOW))
-    # A — 1 день, но «12.12» начнётся только 12.12: A остаётся ценой покупателя до 11.12 — без разрыва
-    assert (st["A"].enter_day, st["A"].exit_day, st["A"].days) == (date(2026, 12, 9), date(2026, 12, 11), 1)
+    # якорь C — 1 день, но «12.12» начнётся только 12.12: C остаётся ценой покупателя до 11.12 — без разрыва
+    assert (st["C"].enter_day, st["C"].exit_day, st["C"].days) == (date(2026, 12, 9), date(2026, 12, 11), 1)
     assert (st["D"].enter_day, st["B"].enter_day, st["B"].exit_day) == (
         date(2026, 12, 12), date(2026, 12, 13), date(2026, 12, 17))
-    assert st["C"].enter_day == date(2026, 12, 18)
-    assert not any(st[k].warnings for k in "AB")
+    assert st["A"].enter_day == date(2026, 12, 18)
+    assert not any(st[k].warnings for k in "CB")
 
 
 def test_own_days_capped_by_ozon_dates():
@@ -249,9 +255,8 @@ def test_own_days_capped_by_ozon_dates():
 
 def test_shorter_days_let_short_promo_fit():
     """«12.12» по порядку цен не помещается; ступени перед ней по 1 дню — помещается."""
-    order = [lad.Choice(p.key) for p in ALL]
-    assert by_key(plan(order))["D"].status == lad.NO_FIT
-    short = [lad.Choice(p.key, days=1 if p.key in "ABC" else None) for p in ALL]
+    assert by_key(plan(BY_PRICE))["D"].status == lad.NO_FIT
+    short = [lad.Choice(c.key, c.order, days=1 if c.key in "ABC" else None) for c in BY_PRICE]
     st = by_key(plan(short))
     assert st["D"].status != lad.NO_FIT and st["D"].enter_day == date(2026, 12, 12)
     assert (st["C"].enter_day, st["C"].exit_day) == (date(2026, 12, 11), date(2026, 12, 11))
