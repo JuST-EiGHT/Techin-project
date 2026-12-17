@@ -205,10 +205,12 @@ async def test_purchases_counted_only_when_bought(client, tokens, sessions):
             detail_row("2026-03-29", sku, f"ref_{code}", "****9999-0009"),  # нет в данных
             detail_row("2026-03-29", sku, "link_in_bio", "****4821-0137")]  # не участника
     name = "vendor_1_campaigns_orders_01.03.2026-31.03.2026.xlsx"
-    r = await upload(client, tokens, orders_file(rows), name)
+    # один и тот же файл: openpyxl пишет в книгу время сохранения — две сборки на границе секунды дают разные байты
+    content = orders_file(rows)
+    r = await upload(client, tokens, content, name)
     assert r.status_code == 201, r.text
     assert r.json()["report"]["kind"] == "orders" and r.json()["report"]["rows_count"] == 6
-    again = await upload(client, tokens, orders_file(rows), name)
+    again = await upload(client, tokens, content, name)
     assert again.json()["duplicate"] is True and "уже загружен" in again.json()["message"]  # тот же файл — без дубля
 
     p = (await client.get(f"{API}/participants", headers=auth(tokens))).json()

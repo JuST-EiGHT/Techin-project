@@ -3,6 +3,9 @@
 Лист «Инструкция» и другие листы без нужных колонок не мешают. Формула без сохранённого
 значения (файл собран программой, а не сохранён в Excel) отдаётся как FORMULA — строка получит
 понятную ошибку, а не тихий пропуск.
+
+Старый формат Excel (.xls, Excel 97–2003) — только там, где вызывающий его разрешил (`allow_xls`): пока это поставки
+от поставщика (шаг 10.23a, программы поставщиков часто выгружают .xls). Остальные загрузки по-прежнему просят .xlsx.
 """
 
 import csv
@@ -18,6 +21,8 @@ from app.services.templates.values import FORMULA, is_empty
 
 HEADER_SCAN = 20  # заголовок ищем в первых строках листа
 _XLS_SIGNATURE = b"\xd0\xcf\x11\xe0"
+XLS_NOT_SUPPORTED = "Файл в старом формате Excel (.xls). Сохраните его как .xlsx или .csv и загрузите снова."
+MAX_SHEET_ROWS = 100_000
 
 
 class TemplateError(Exception):
@@ -32,7 +37,7 @@ class TableRow:
 
 @dataclass
 class Table:
-    format: str  # xlsx | csv
+    format: str  # xlsx | xls | csv
     columns: list[str]  # ключи найденных колонок
     rows: list[TableRow]
 
@@ -106,12 +111,83 @@ def _xlsx_table(spec: TemplateSpec, content: bytes) -> tuple[list[list], int, di
     raise TemplateError(spec.missing_columns)
 
 
-def read_table(spec: TemplateSpec, content: bytes, filename: str, max_rows: int) -> Table:
+def is_xls(content: bytes, filename: str) -> bool:
+    return content[:4] == _XLS_SIGNATURE or filename.lower().endswith(".xls")
+
+
+def _xls_value(c, datemode: int) -> Any:
+    import xlrd
+
+    if c.ctype in (xlrd.XL_CELL_EMPTY, xlrd.XL_CELL_BLANK):
+        return None
+    if c.ctype == xlrd.XL_CELL_DATE:
+        try:
+            return xlrd.xldate.xldate_as_datetime(c.value, datemode)
+        except (ValueError, OverflowError, xlrd.xldate.XLDateError):
+            return c.value
+    if c.ctype == xlrd.XL_CELL_BOOLEAN:
+        return bool(c.value)
+    if c.ctype == xlrd.XL_CELL_ERROR:
+        return None
+    if isinstance(c.value, str):
+        return c.value.strip() or None
+    return c.value
+
+
+def xls_sheets(content: bytes) -> list[tuple[str, list[list]]]:
+    """Листы книги .xls: (название, строки значений). Даты — datetime, пустые — None, формулы — посчитанные значения."""
+    import xlrd  # только для .xls — не грузим, пока такой файл не пришёл
+
+    try:
+        book = xlrd.open_workbook(file_contents=content, on_demand=True)
+    except Exception as exc:  # xlrd бросает разное на битых файлах
+        raise TemplateError(
+            "Не удалось открыть файл Excel (.xls): он повреждён или это другой формат. Откройте его в Excel, сохраните "
+            "как .xlsx и загрузите снова."
+        ) from exc
+    try:
+        out = []
+        for i in range(book.nsheets):
+            sheet = book.sheet_by_index(i)
+            if sheet.nrows > MAX_SHEET_ROWS:
+                raise TemplateError(f"На листе «{sheet.name}» больше {MAX_SHEET_ROWS} строк — разбейте файл на части.")
+            out.append((sheet.name, [[_xls_value(c, book.datemode) for c in sheet.row(r)] for r in range(sheet.nrows)]))
+        return out
+    finally:
+        book.release_resources()
+
+
+def sheet_rows(content: bytes, filename: str, allow_xls: bool = False) -> list[list[list]]:
+    """Все листы файла строками значений — для документов, у которых таблица не с первой строки (шапка над ней)."""
+    if is_xls(content, filename):
+        if not allow_xls:
+            raise TemplateError(XLS_NOT_SUPPORTED)
+        return [rows for _name, rows in xls_sheets(content)]
+    if content[:2] == b"PK" or filename.lower().endswith(".xlsx"):
+        try:
+            with Workbook(content) as wb:
+                return [[list(r) for r in wb.rows(sheet)] for sheet in wb.sheet_names]
+        except ReportParseError as exc:
+            raise TemplateError(str(exc)) from exc
+    return [_csv_rows(content)]
+
+
+def _xls_table(spec: TemplateSpec, content: bytes) -> tuple[list[list], int, dict[str, int]]:
+    for _name, rows in xls_sheets(content):  # первый лист, где нашлась таблица
+        if found := _header(spec, rows):
+            return rows, found[0], found[1]
+    raise TemplateError(spec.missing_columns)
+
+
+def read_table(spec: TemplateSpec, content: bytes, filename: str, max_rows: int, allow_xls: bool = False) -> Table:
     name = filename.lower()
-    if content[:4] == _XLS_SIGNATURE or name.endswith(".xls"):
-        raise TemplateError("Файл в старом формате Excel (.xls). Сохраните его как .xlsx или .csv и загрузите снова.")
     formulas: list[tuple] = []
-    if content[:2] == b"PK" or name.endswith(".xlsx"):
+    if is_xls(content, filename):
+        if not allow_xls:
+            raise TemplateError(XLS_NOT_SUPPORTED)
+        fmt = "xls"
+        rows, header_idx, cols = _xls_table(spec, content)
+    elif content[:2] == b"PK" or name.endswith(".xlsx"):
         fmt = "xlsx"
         rows, header_idx, cols, formulas = _xlsx_table(spec, content)
     else:

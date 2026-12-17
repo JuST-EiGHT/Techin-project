@@ -21,7 +21,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
 
-LOT_SOURCES = ("pdf", "xlsx", "csv", "manual")
+LOT_SOURCES = ("pdf", "xls", "xlsx", "csv", "manual")
 CLOSE_REASONS = ("returned", "written_off", "other")  # вернули поставщику, списали, другое
 COMMENT_MAX = 2000
 

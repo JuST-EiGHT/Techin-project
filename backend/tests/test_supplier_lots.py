@@ -27,6 +27,8 @@ D = Decimal
 TODAY = date(2026, 11, 20)
 URL = "/api/v1/finance/payables"
 PDF = Path(__file__).parent / "fixtures" / "supplier_pick_list.pdf"
+XLS = Path(__file__).parent / "fixtures" / "supplier_pick_list.xls"  # тот же документ в старом Excel (.xls)
+XLS_TEMPLATE = Path(__file__).parent / "fixtures" / "supplier_lots_template.xls"
 TH6202 = "6202-2RS.C3.SRL.NAC.TH"  # себестоимость 165 ₽, НДС 22 % → 201,30 ₽ за штуку
 TH6303 = "6303-2RS.C3.SRL.NAC.TH"  # 269 ₽ → 328,18 ₽
 JP6205 = "6205-2RS.C3.SRL.NAC.JP"  # 322,22 ₽ → 393,1084 ₽
@@ -434,7 +436,8 @@ async def test_template_roundtrip_and_errors(client, tokens, sessions):
 
     r = await client.post(f"{URL}/lots/upload", headers=auth(tokens),
                           files={"file": ("x.csv", "один;два\n1;2\n".encode(), "text/csv")})
-    assert r.status_code == 400 and "Не найдены колонки" in r.json()["detail"]
+    # ни колонок шаблона, ни таблицы документа (с 17.12 таблица без колонок шаблона читается как документ поставщика)
+    assert r.status_code == 400 and "не нашли таблицу с колонками «Артикул» и «Количество»" in r.json()["detail"]
 
 
 async def test_sold_before_from_preview_field_and_other_store(client, tokens, sessions):
@@ -455,3 +458,65 @@ async def test_sold_before_from_preview_field_and_other_store(client, tokens, se
     assert r.status_code == 404
     r = await client.get(f"{URL}/lots/{lt['lot_id']}/document", headers=auth(other))
     assert r.status_code == 404
+
+
+# ---------- старый Excel .xls (правка 17.12.2026) ----------
+
+
+def test_parse_pick_list_xls_like_pdf():
+    """Тот же сборочный лист в .xls: шапка — в ячейках над таблицей (подпись и значение — в соседних), штрихкод — числом."""
+    (doc,), fmt = supplier_lots_upload.parse_upload(XLS.read_bytes(), "pick_list-587.xls")
+    pdf = supplier_docs.parse_pdf(PDF.read_bytes())
+    assert fmt == "xls" and not doc.template
+    assert (doc.number, doc.day, doc.supplier, doc.warehouse, doc.total_qty) == (
+        pdf.number, pdf.day, pdf.supplier, pdf.warehouse, pdf.total_qty)
+    assert [(ln.article, ln.qty, ln.barcode) for ln in doc.lines] == [(ln.article, ln.qty, ln.barcode) for ln in pdf.lines]
+    assert doc.errors == [] and doc.warnings == []
+    # .xls без расширения в имени — узнаём по сигнатуре файла
+    (same,), fmt = supplier_lots_upload.parse_upload(XLS.read_bytes(), "document")
+    assert fmt == "xls" and same.number == "587"
+
+
+async def test_upload_xls_document_and_template(client, tokens, sessions):
+    await set_supplier(client, tokens)
+    await import_reference_costs(client, tokens)
+    pdf_preview = await upload(client, tokens, PDF.read_bytes())
+    preview = await upload(client, tokens, XLS.read_bytes(), name="pick_list-587.xls")
+    assert preview["format"] == "xls" and preview["counts"]["new"] == 1
+    doc, ref = preview["docs"][0], pdf_preview["docs"][0]
+    assert (doc["number"], doc["day"], doc["amount"], doc["no_price"]) == ("587", "2026-11-10", "6242.33", 2)
+    assert [(ln["article"], ln["qty"], ln["price"]) for ln in doc["lines"]] == [
+        (ln["article"], ln["qty"], ln["price"]) for ln in ref["lines"]]
+    saved = await upload(client, tokens, XLS.read_bytes(), name="pick_list-587.xls", dry_run=False)
+    assert saved["applied"] is True
+    body = await call(client, tokens, "GET")
+    assert len(body["lots"]) == 1 and body["lots"][0]["source"] == "xls" and body["lots"][0]["qty"] == 31
+    # файл хранится как есть и скачивается как .xls
+    r = await client.get(f"{URL}/lots/{body['lots'][0]['lot_id']}/document", headers=auth(tokens))
+    assert r.status_code == 200 and r.content == XLS.read_bytes() and r.headers["content-type"] == "application/vnd.ms-excel"
+    # тот же документ в PDF — та же поставка, не дубль
+    again = await upload(client, tokens, PDF.read_bytes(), dry_run=False)
+    assert again["counts"] == {"new": 0, "changed": 0, "unchanged": 1, "error": 0}
+
+    # шаблон «Поставки списком» в .xls: дата — датой Excel, «уже продано ранее» — колонкой
+    tpl = await upload(client, tokens, XLS_TEMPLATE.read_bytes(), name="поставки.xls", dry_run=False)
+    assert tpl["format"] == "xls" and tpl["counts"]["new"] == 1
+    lot600 = next(lt for lt in (await call(client, tokens, "GET"))["lots"] if lt["number"] == "600")
+    assert lot600["day"] == "2026-11-12" and lot600["qty"] == 14
+    assert next(ln for ln in lot600["lines"] if ln["article"] == TH6202)["sold_before"] == 3
+    assert len((await call(client, tokens, "GET"))["lots"]) == 2
+
+
+async def test_broken_xls_is_a_clear_error(client, tokens):
+    await set_supplier(client, tokens)
+    r = await client.post(f"{URL}/lots/upload", headers=auth(tokens),
+                          files={"file": ("old.xls", b"\xd0\xcf\x11\xe0" + b"\0" * 200, "application/vnd.ms-excel")})
+    assert r.status_code == 400 and "Не удалось открыть файл Excel (.xls)" in r.json()["detail"]
+
+
+async def test_xls_only_where_allowed(client, tokens):
+    """Другие загрузки списком (себестоимость и т. д.) .xls по-прежнему не принимают — просят .xlsx или .csv."""
+    r = await client.post("/api/v1/costs/import", params={"dry_run": True}, headers=auth(tokens),
+                          files={"file": ("costs.xls", XLS_TEMPLATE.read_bytes(), "application/vnd.ms-excel")})
+    assert r.status_code == 400 and "Файл в старом формате Excel (.xls)" in r.json()["detail"]
+
