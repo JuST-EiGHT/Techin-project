@@ -113,6 +113,7 @@ class StepOut(BaseModel):
     enter_to: datetime | None = None
     exit_day: date | None = None  # правка 10.12: до какого дня (включительно) ступень — цена покупателя
     days: int | None = None  # свой срок ступени владельца
+    in_ozon_from: date | None = None  # правка 17.12: ступень уже в Ozon — с какого дня (её очередь — enter_day)
     visible: list[Span] = []
 
 
@@ -137,6 +138,7 @@ class TodoOut(BaseModel):
     steps_total: int | None
     sendable: bool
     ready: bool
+    hold: bool = False  # правка 17.12: поднять до цены идущей ступени — вошла в Ozon раньше очереди
 
 
 class SegmentOut(BaseModel):

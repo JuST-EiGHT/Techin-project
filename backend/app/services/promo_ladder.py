@@ -493,8 +493,9 @@ def early_warning(plan: Plan, todo: lad.Todo, now: datetime) -> str:
                and st.price > todo.price and st.promo.key != todo.key
                and st.enter_day is not None and todo.enter_day is not None and st.enter_day < todo.enter_day
                and st.hold_until is not None and st.hold_until > early]
-    text = (f"Рано: по лесенке входить с {todo.enter_from.astimezone(lad.MSK):%d.%m}. Если войти сейчас, покупатель "
-            f"увидит {lad.rub(todo.price)} уже с {early:%d.%m}")
+    join = todo.kind == lad.JOIN
+    text = (f"Рано: по лесенке {'входить' if join else 'менять цену'} с {todo.enter_from.astimezone(lad.MSK):%d.%m}. "
+            f"Если {'войти' if join else 'изменить'} сейчас, покупатель увидит {lad.rub(todo.price)} уже с {early:%d.%m}")
     if skipped:
         text += (", и ступени дороже (" + ", ".join(f"«{st.promo.title}» {lad.rub(st.price)}" for st in skipped)
                  + ") не успеют продержаться")

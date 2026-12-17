@@ -80,6 +80,7 @@ export type Step = {
   enter_to: string | null
   exit_day: string | null // правка 10.12: последний день ступени (следующая входит на следующий день)
   days: number | null // свой срок ступени владельца, дней
+  in_ozon_from: string | null // правка 17.12: ступень уже в Ozon — с какого дня; её очередь — enter_day
   visible: Span[]
 }
 
@@ -105,6 +106,7 @@ export type Todo = {
   steps_total: number | null
   sendable: boolean
   ready: boolean
+  hold?: boolean // правка 17.12: поднять до цены идущей ступени — вошла в Ozon раньше очереди
 }
 
 export type Segment = {
