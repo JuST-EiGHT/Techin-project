@@ -250,8 +250,16 @@ function OverviewLine({ r }: { r: OverviewRow }) {
   )
 }
 
-/** Вход в ступень, день которой ещё не наступил: отправить можно, но раньше очереди. */
-const isEarly = (t: Todo) => t.kind === 'join' && !t.ready && !!t.enter_from
+/** Вход или снижение цены ступени, день которой ещё не наступил: отправить можно, но раньше очереди. */
+const isEarly = (t: Todo) => (t.kind === 'join' || t.kind === 'update') && !t.ready && !!t.enter_from
+
+/** Откуда цена покупателя: цены в акциях не ниже цены без скидок — акции её не снижают (правка 17.12). */
+function nowHint(plan: Plan): string {
+  const live = plan.promos.filter((p) => p.participating && p.current_price !== null).map((p) => Number(p.current_price))
+  if (plan.price !== null && live.length > 0 && Math.min(...live) >= Number(plan.price))
+    return `цена без скидок: в акциях ${rub(String(Math.min(...live)))} — не ниже неё, акции цену не снижают`
+  return 'самая низкая из идущих акций'
+}
 
 function whenText(t: Todo): string {
   if (t.kind === 'raise') return t.ready ? `шаг ${t.step_no} из ${t.steps_total} — можно сейчас` : `шаг ${t.step_no} из ${t.steps_total} — не раньше ${fmtMsk(t.due_at)}`
@@ -262,6 +270,9 @@ function whenText(t: Todo): string {
     if (t.best_before) parts.push(`начнётся сама ${fmtDayMsk(t.best_before)}`)
     return parts.join(' · ')
   }
+  // правка 17.12: снизить цену ступени — в её день; поднять до очереди — сейчас
+  if (t.kind === 'update' && t.enter_day) return `изменить: ${fmtIsoDay(t.enter_day)}${t.exit_day ? ` · выйти: ${fmtIsoDay(t.exit_day)}` : ''}`
+  if (t.hold) return 'сейчас — дешевле идущей ступени'
   if (t.best_before) parts.push(`лучше до ${fmtMsk(t.best_before)}`)
   if (t.deadline) parts.push(`${t.kind === 'wait' ? 'до' : 'крайний срок'} ${fmtMsk(t.deadline)}`)
   return parts.join(' · ') || 'без срока'
@@ -402,7 +413,7 @@ function ProductLadder({ id, reload }: { id: string; reload: number }) {
       {th && (
         <StatGrid testid="ladder-thresholds">
           <Stat label="Цена без скидок" value={rub(plan.price)} hint={plan.old_price ? `зачёркнутая ${rub(plan.old_price)}` : 'зачёркнутой нет'} />
-          <Stat label="Покупатель видит сейчас" value={rub(plan.now_price)} hint="самая низкая из идущих акций" />
+          <Stat label="Покупатель видит сейчас" value={rub(plan.now_price)} hint={nowHint(plan)} />
           <Stat
             label="Цель якоря"
             value={rub(th.anchor)}
@@ -641,6 +652,12 @@ function TodoWhen({ t }: { t: Todo }) {
     chips.push({ label: 'Войти', value: t.enter_day ? fmtIsoDay(t.enter_day) : fmtDayMsk(t.enter_from ?? new Date().toISOString()), testid: 'ladder-todo-enter' })
     if (t.exit_day) chips.push({ label: 'Выйти', value: fmtIsoDay(t.exit_day), testid: 'ladder-todo-exit' })
     if (t.best_before) note = `акция начнётся ${fmtDayMsk(t.best_before)} — войти заранее можно, цена до начала не действует`
+  } else if (t.kind === 'update' && t.enter_day) {
+    // правка 17.12: снизить до цены ступени — в её день, раньше цена перебьёт идущую ступень
+    chips.push({ label: 'Изменить', value: fmtIsoDay(t.enter_day), testid: 'ladder-todo-enter' })
+    if (t.exit_day) chips.push({ label: 'Выйти', value: fmtIsoDay(t.exit_day), testid: 'ladder-todo-exit' })
+  } else if (t.hold) {
+    chips.push({ label: 'Когда', value: 'сейчас — дешевле идущей ступени' })
   } else if (t.kind === 'raise') {
     chips.push({ label: `Шаг ${t.step_no} из ${t.steps_total}`, value: t.ready ? 'сейчас' : `не раньше ${fmtMsk(t.due_at)}` })
   } else {
@@ -796,10 +813,19 @@ function PromoTitle({ title, id, start, end, freeze }: { title: string; id: stri
 
 /** Когда ступень: войти с … по … и когда её цена — цена покупателя (правка 09.12). */
 function StepWhen({ s }: { s: Step }) {
+  // правка 17.12: у ступени, которая уже в Ozon, день входа — факт («в Ozon с»), а её очередь и «выйти» — по дням и
+  // порядку ступеней; в Ozon раньше очереди — показываем, когда её цена станет ценой покупателя
+  const inOzon = s.participating && s.in_ozon_from
+  const turnLater = inOzon && s.enter_day && s.enter_day !== s.in_ozon_from
   if (s.status === 'no_fit')
     return (
-      <div className="mt-1 text-xs text-warn" data-testid="ladder-step-when">
-        не помещается: очередь до неё дойдёт, когда акция уже закончится — уменьшите дни у ступеней перед ней
+      <div className="mt-1 space-y-0.5 text-xs" data-testid="ladder-step-when">
+        {inOzon && (
+          <div className="text-muted">
+            в Ozon с <span className="font-semibold tabular-nums text-fg">{fmtIsoDay(s.in_ozon_from!)}</span>
+          </div>
+        )}
+        <div className="text-warn">не помещается: очередь до неё дойдёт, когда акция уже закончится — уменьшите дни у ступеней перед ней</div>
       </div>
     )
   if (!s.enter_day)
@@ -808,18 +834,19 @@ function StepWhen({ s }: { s: Step }) {
         не входить — причина справа
       </div>
     ) : null
-  // правка 10.12: только «войти» и «выйти»; следующая ступень входит на следующий день после «выйти»
+  const item = (label: string, value: string, testid?: string) => (
+    <span className="whitespace-nowrap">
+      {label}{' '}
+      <span className="font-semibold tabular-nums text-fg" data-testid={testid}>
+        {value}
+      </span>
+    </span>
+  )
   return (
     <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted" data-testid="ladder-step-when">
-      <span className="whitespace-nowrap">
-        {s.participating ? 'участвует с' : 'войти:'}{' '}
-        <span className="font-semibold tabular-nums text-fg" data-testid="ladder-step-enter">{fmtIsoDay(s.enter_day)}</span>
-      </span>
-      {s.exit_day && (
-        <span className="whitespace-nowrap">
-          выйти: <span className="font-semibold tabular-nums text-fg" data-testid="ladder-step-exit">{fmtIsoDay(s.exit_day)}</span>
-        </span>
-      )}
+      {inOzon ? item('в Ozon с', fmtIsoDay(s.in_ozon_from!), 'ladder-step-in-ozon') : item('войти:', fmtIsoDay(s.enter_day), 'ladder-step-enter')}
+      {turnLater && item('её очередь:', fmtIsoDay(s.enter_day), 'ladder-step-enter')}
+      {s.exit_day && item('выйти:', fmtIsoDay(s.exit_day), 'ladder-step-exit')}
     </div>
   )
 }

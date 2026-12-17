@@ -74,7 +74,7 @@ def _todo(t: lad.Todo, now: datetime, seen: dict[str, list] | None = None) -> To
                    current=t.current, old_price=t.old_price, deadline=t.deadline, best_before=t.best_before,
                    due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from, exit_day=t.exit_day,
                    visible=_spans(seen or {}, t.key) if t.kind == lad.JOIN else [], urgent=t.urgent, deep=t.deep,
-                   step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now))
+                   step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now), hold=t.hold)
 
 
 def _settings(s: lad.Settings) -> LadderSettings:
@@ -96,7 +96,8 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
         terms[k] = ([TermOut(**t.__dict__) for t in items], [TermOut(**t.__dict__) for t in top])
     return PlanOut(
         product=_ref(data.product), price=data.price, old_price=data.old_price, cost=data.cost, on_hand=data.on_hand,
-        now_price=min(live) if live else data.price,
+        # правка 17.12: покупатель видит самую низкую из идущих акций, но не выше цены без скидок
+        now_price=min([*live, *([data.price] if data.price else [])]) if live else data.price,
         thresholds=Thresholds(breakeven=th.breakeven, floor=th.floor, floor_by=th.floor_by, target=th.target,
                               anchor=th.anchor, raise_target=lad.raise_target(th, s)) if th else None,
         settings=_settings(s), has_ladder=data.ladder is not None,
@@ -119,7 +120,8 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
             status=st.status, margin=st.margin, profit=st.profit, discount_pct=st.discount_pct,
             whole_stock_profit=st.whole_stock_profit, warnings=st.warnings,
             highlights=terms.get(st.promo.key, ([], []))[1], enter_day=st.enter_day, send_from=st.send_from,
-            enter_to=st.enter_to, exit_day=st.exit_day, days=st.days, visible=_spans(seen, st.promo.key),
+            enter_to=st.enter_to, exit_day=st.exit_day, days=st.days, in_ozon_from=st.in_ozon_from,
+            visible=_spans(seen, st.promo.key),
         ) for st in plan.steps],
         todo=[_todo(t, now, seen) for t in plan.todo],
         timeline=[SegmentOut(start=g.start, end=g.end, price=g.price, promotions=[uuid.UUID(k) for k in g.keys],
