@@ -34,6 +34,7 @@ ANCHOR, BOOSTER = "anchor", "booster"
 # статус ступени
 OK, BELOW_TARGET, FORBIDDEN, FROZEN, ENDED, NO_FIT = "ok", "below_target", "forbidden", "frozen", "ended", "no_fit"
 USABLE = (OK, BELOW_TARGET)
+PERMANENT_DAYS = 90  # дольше — постоянная акция (сезонные Ozon — до 1,5 месяца)
 # какой порог задал цену ступени
 BY_ANCHOR, BY_STEP, BY_OZON, BY_BASE, BY_OWNER = "anchor_goal", "step", "ozon", "base", "owner"
 # правка 10.12.2026: ступень уже сделана (в т. ч. в кабинете Ozon) — цена как в Ozon; не сделанная — цена сохранённого плана
@@ -199,6 +200,13 @@ class Promo:
     def span(self) -> tuple[date, date]:
         return (self.start_day or date.min, self.end_day or date.max)
 
+    @property
+    def permanent(self) -> bool:
+        """Постоянная акция («Эластичный бустинг. Без ограничения срока действия»): идёт дольше PERMANENT_DAYS. Она не
+        держит цикл лесенки открытым — иначе «все акции цикла прошли» не наступит никогда (правка владельца 17.12)."""
+        return self.start_day is not None and self.end_day is not None \
+            and (self.end_day - self.start_day).days > PERMANENT_DAYS
+
 
 @dataclass(frozen=True)
 class Choice:
@@ -239,6 +247,7 @@ class Step:
     days: int | None = None  # свой срок ступени у владельца
     # правка 17.12: ступень уже в Ozon — с какого дня товар в акции (факт); её очередь (enter_day) может быть позже
     in_ozon_from: date | None = None
+    new_cycle: str | None = None  # правка 17.12: с этой ступени новый цикл — «floor» (нижняя граница) или «time» (акции прошли)
 
     @property
     def usable(self) -> bool:
@@ -335,11 +344,14 @@ def plan(
         # день, когда до ступени дойдёт очередь (как в `_schedule`)
         seen = p.since.astimezone(MSK).date() if p.participating and p.since else today
         turn = max(x for x in (seen, p.start_day, free) if x is not None)
+        why = None
         if prev is not None and ends and all(x is not None and x < turn for x in ends):
-            g, pos, prev, ends = g + 1, 0, None, []  # все акции цикла прошли — новый цикл
+            why = "time"  # все (сезонные) акции цикла прошли — новый цикл
         elif prev is not None and p.key not in owner and _floor(prev * step_share) < th.floor \
                 and (upper is None or upper >= th.floor):
-            g, pos, prev, ends = g + 1, 0, None, []  # дошли до нижней границы — новый цикл
+            why = "floor"  # дошли до нижней границы — новый цикл
+        if why:
+            g, pos, prev, ends = g + 1, 0, None, []
         pos += 1
         role = ANCHOR if pos == 1 else BOOSTER
         goal = th.anchor if prev is None else _floor(prev * step_share)
@@ -362,14 +374,15 @@ def plan(
                 and (prev is None or kept < prev):
             value, binding = kept, BY_PLAN
         step = Step(p, g, role, pos, goal, upper, auto, mine, value, BY_OWNER if mine is not None else binding, OK,
-                    days=own_days.get(p.key))
+                    days=own_days.get(p.key), new_cycle=why)
         _judge(step, prev, price, th, e, s, now, on_hand)
         _schedule(step, free, today, s, now)
         out.append(step)
         if step.status != NO_FIT and (step.usable or (p.participating and not p.ended(now)
                                                       and step.price is not None)):
             prev = step.price
-            ends.append(p.end_day)
+            if not p.permanent:  # постоянная акция цикл не держит
+                ends.append(p.end_day)
             if step.hold_until is not None:
                 free = step.hold_until if free is None else max(free, step.hold_until)
     _exits(out)
@@ -384,14 +397,19 @@ def _cycle_notes(steps: list[Step]) -> None:
     queued = [st for st in steps if st.enter_day is not None and st.status != NO_FIT]
     for st in queued:
         if st.role == ANCHOR and st.group > 1:
+            # ступени прошлых циклов, что ещё идут в день входа и дешевле нового якоря: покупатель увидит их цену
             still = [o for o in queued if o.group < st.group and (o.promo.end_day is None
-                                                                  or o.promo.end_day >= st.enter_day)]
+                                                                  or o.promo.end_day >= st.enter_day)
+                     and (st.price is None or o.price is None or o.price < st.price)]
             if not still:
                 continue  # акции прошлого цикла прошли — новый цикл сам собой, делать ничего не нужно
-            text = f"Новый цикл {st.group}: прошлый дошёл до нижней границы — цена снова от цели якоря."
+            text = (f"Новый цикл {st.group}: прошлый дошёл до нижней границы — цена снова от цели якоря."
+                    if st.new_cycle == "floor" else
+                    f"Новый цикл {st.group}: сезонные акции прошлого цикла закончились — цена снова от цели якоря.")
             if still:
                 text += (" В день входа поднимите цену или выйдите из ступеней прошлого цикла, которые ещё идут: "
-                         + ", ".join(f"«{o.promo.title}» (до {day_text(o.promo.end_day)})" for o in still)
+                         + ", ".join(f"«{o.promo.title}» ({'постоянная' if o.promo.permanent else 'до ' + day_text(o.promo.end_day)}, "
+                                     f"{rub(o.price)})" for o in still)
                          + " — иначе покупатель увидит их цену. Сервис напомнит.")
             st.warnings.append(text)
     for a, b in pairwise(queued):

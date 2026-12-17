@@ -74,7 +74,7 @@ def test_cycle_ends_at_floor_and_next_cycle_starts_from_anchor_goal():
         ("P3", 2, lad.ANCHOR, D(1545), date(2026, 12, 15)),
     ]
     assert steps[2].warnings[-1].startswith("Новый цикл 2: прошлый дошёл до нижней границы")
-    assert "«P1» (до 31.01), «P2» (до 31.01)" in steps[2].warnings[-1]
+    assert "ещё идут: «P2» (до 31.01, 1 210 ₽) —" in steps[2].warnings[-1]  # P1 по 1 545 ₽ — не дешевле якоря
     # 16.12: P1 и P2 в Ozon, цикл 1 кончился 15.12 — P2 по 1 210 ₽ (до целевой не поднять) — выйти
     in1 = replace(p1, participating=True, manual=True, current_price=D(1545), since=at(9))
     in2 = replace(p2, participating=True, manual=True, current_price=D(1210), since=at(12))
@@ -112,3 +112,20 @@ def test_old_saved_plan_without_anchor_place_is_reordered():
     assert [c.order for c in svc.saved_choices(old)] == [None, None, None]
     new = SimpleNamespace(saved_steps=[row("A", 2), row("B", 1), row("C", 3)])
     assert [c.order for c in svc.saved_choices(new)] == [2, 1, 3]
+
+
+def test_permanent_promo_does_not_hold_cycle_open():
+    """Правка 17.12: «Эластичный бустинг» идёт без конца — он не держит цикл: сезонные акции прошли — новый цикл от цели
+    якоря; эластичный ещё идёт дешевле нового якоря — у якоря напоминание поднять в нём цену."""
+    elastic = promo("E", "Эластичный бустинг", (20, 3), (31, 12, 2027), 1500)
+    assert elastic.permanent and not promo("X", "x", (9,), (12, 1, 2027), 1500).permanent
+    sale = promo("X", "Распродажа", (9,), (12,), 1540)
+    new_year = promo("Y", "Новогодняя", (20,), (31,), 1590)
+    st = by_key(run([elastic, sale, new_year], ordered("E", "X", "Y"))[0])
+    assert [(st[k].group, st[k].role, st[k].price) for k in "EXY"] == [
+        (1, lad.ANCHOR, D(1500)), (1, lad.BOOSTER, D("1485.00")), (2, lad.ANCHOR, D(1545))]
+    assert st["Y"].new_cycle == "time"
+    assert st["Y"].warnings[-1] == (
+        "Новый цикл 2: сезонные акции прошлого цикла закончились — цена снова от цели якоря. В день входа поднимите цену "
+        "или выйдите из ступеней прошлого цикла, которые ещё идут: «Эластичный бустинг» (постоянная, 1 500 ₽) — иначе "
+        "покупатель увидит их цену. Сервис напомнит.")
