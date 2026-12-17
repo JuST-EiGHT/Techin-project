@@ -37,6 +37,7 @@ export type UserSettings = {
   // порог «низкой маржи», % (шаг 7.1): акции, товары, прибыль по товарам, цены, аномалия «маржа ниже порога»
   low_margin_pct: string
   min_profit_rub: string // минимальная допустимая прибыль с продажи, ₽ (10.26): калькулятор — floor_price
+  price_storage_cap_days: number // 17.12: хранение на одну продажу в расчёте цены — не больше, чем за столько дней
   // пороги аномалий (шаг 7.1, BUSINESS_LOGIC §7); дни запаса — пороги остатков выше
   anomaly_sales_drop_pct: number
   anomaly_sales_drop_red_pct: number

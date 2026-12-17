@@ -38,7 +38,14 @@ from app.services.pnl_service import PnLRequest
 from app.services.sync.finance import today_msk
 from app.services.sync.products import latest_prices
 from app.services.tax_profile import load_profiles, profile_on, supplier_vat_multiplier
-from app.services.user_settings import get_settings, min_profit, price_all, price_extra, price_settings
+from app.services.user_settings import (
+    get_settings,
+    min_profit,
+    price_all,
+    price_extra,
+    price_settings,
+    storage_cap_days,
+)
 
 WINDOWS = (30, 90)  # дней продаж для логистики на штуку
 CENT = Decimal("0.01")
@@ -84,6 +91,7 @@ class Facts:
     per_sale: calc.PerSale | None = None
     storage_total: Decimal | None = None  # хранение товара за окно по отчёту, ₽
     removal: Decimal = Decimal(0)  # вывоз со склада за окно, ₽ — не вошёл в логистику на продажу (14.12.2026)
+    storage_cap_days: int | None = None  # 17.12: хранение на продажу упёрлось в потолок «не больше, чем за N дней»
 
 
 @dataclass(frozen=True)
@@ -308,7 +316,7 @@ def _trips(sold: int, not_bought: int, returned: int, forward, back) -> calc.Tri
 
 
 async def load_logistics(
-    db: AsyncSession, user_id: uuid.UUID, offers: set[str], today: date
+    db: AsyncSession, user_id: uuid.UUID, offers: set[str], today: date, cap_days: int | None = None
 ) -> tuple[dict[str, Logistics], Logistics, dict[str, Facts], ShopFacts]:
     """Логистика, возвраты, хранение и реклама по товарам и в среднем по магазину: 30 дней, кому не хватило — 90.
     «Не хватило» — нет продаж или меньше `MIN_TRIPS` отправок за 30 дней (правка 16.11.2026): тогда 90 дней.
@@ -356,15 +364,28 @@ async def load_logistics(
         ps = calc.per_sale(trips, shop_facts.trips)
         by_offer[offer] = Logistics(ps.logistics, "product", days, qty)
         storage_total = max(-_d(item.get("storage")), Decimal(0)) if by_report else None
+        storage, capped = storage_per_sale(storage_total, qty, days, cap_days)
         facts[offer] = Facts(
-            days=days, qty=qty, returns=ps.returns,
-            storage=(storage_total / qty).quantize(CENT, ROUND_HALF_UP) if storage_total is not None else None,
+            days=days, qty=qty, returns=ps.returns, storage=storage, storage_cap_days=cap_days if capped else None,
             ads_pct=_share(_d(item.get("ads")), _d(item.get("sales"))),
             not_bought=trips.not_bought, returned=trips.returned,
             buyout_pct=Decimal(item["buyout_pct"]) if item.get("buyout_pct") is not None else None,
             trips=trips, per_sale=ps, storage_total=storage_total, removal=removal,
         )
     return by_offer, shop, facts, shop_facts
+
+
+def storage_per_sale(total: Decimal | None, qty: int, days: int, cap_days: int | None) -> tuple[Decimal | None, bool]:
+    """Хранение на одну продажу: всё хранение товара за окно ÷ проданные, но не больше хранения за `cap_days` дней
+    (правка 17.12.2026) — у товара, который продаётся реже раза в `cap_days` дней. (Хранение, упёрлось ли в потолок.)"""
+    if total is None:
+        return None, False
+    per_sale = total / qty
+    if cap_days and days > 0:
+        cap = total / days * cap_days
+        if cap < per_sale:
+            return cap.quantize(CENT, ROUND_HALF_UP), True
+    return per_sale.quantize(CENT, ROUND_HALF_UP), False
 
 
 async def load(db: AsyncSession, user_id: uuid.UUID, products: list[Product] | None = None) -> PricingContext:
@@ -375,7 +396,8 @@ async def load(db: AsyncSession, user_id: uuid.UUID, products: list[Product] | N
     s = await get_settings(db, user_id)
     ad, margin = price_settings(s)
     extras = await load_extras(db, user_id, [p.id for p in products])
-    by_offer, shop, facts, shop_facts = await load_logistics(db, user_id, {p.offer_id for p in products}, today)
+    by_offer, shop, facts, shop_facts = await load_logistics(db, user_id, {p.offer_id for p in products}, today,
+                                                             storage_cap_days(s))
     return PricingContext(
         today=today, ad_pct=ad, target_margin_pct=margin,
         tax=calc.unit_tax(row.to_engine() if row else None, today),

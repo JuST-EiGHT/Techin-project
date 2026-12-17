@@ -404,7 +404,8 @@ async def price_check(db: AsyncSession, args, out, _ask) -> None:
         if f is not None and f.trips is not None and f.per_sale is not None:
             t, ps = f.trips, f.per_sale
             out(f"   окно {f.days} дн.: продано {t.sold}, невыкуп {t.not_bought}, возврат {t.returned}; доставка туда "
-                f"{t.forward} ₽ (вывоз со склада {f.removal} ₽ не считаем), обратно {t.back} ₽; хранение по отчёту {f.storage_total}; реклама товара "
+                f"{t.forward} ₽ (вывоз со склада {f.removal} ₽ не считаем), обратно {t.back} ₽; хранение по отчёту {f.storage_total} (на продажу {f.storage}"
+                f"{f', потолок {f.storage_cap_days} дн.' if f.storage_cap_days else ''}); реклама товара "
                 f"{f.ads_pct} % его продаж")
             out(f"   на одну продажу: логистика {ps.logistics}, возвраты {ps.returns}; за отправку {ps.per_trip}, за "
                 f"невыкуп {ps.per_back}{' (средний по магазину)' if ps.per_back_shop else ''}; выкуп в расчёте "

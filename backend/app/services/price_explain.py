@@ -95,6 +95,11 @@ def _storage(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
     src, f = inputs.sources.get("storage") or "", inputs.facts
     if own := _own(src):
         return f"Хранение на 1 шт. ({own}): {rub(amount)}."
+    if src.startswith("по отчёту") and f is not None and f.storage_total is not None and f.storage_cap_days:
+        return (f"По отчёту Ozon «Стоимость размещения по товарам»: хранение товара за {f.days} дн. — "
+                f"{rub(f.storage_total)}, {plural(f.qty, 'продана', 'продано', 'продано')} {f.qty} шт. На одну продажу "
+                f"берём не больше хранения за {f.storage_cap_days} дн. («Настройки → Цены»): {rub(f.storage_total)} ÷ "
+                f"{f.days} × {f.storage_cap_days} = {rub(amount)}.")
     if src.startswith("по отчёту") and f is not None and f.storage_total is not None:
         return (f"По отчёту Ozon «Стоимость размещения по товарам»: хранение товара за {f.days} дн. — "
                 f"{rub(f.storage_total)} ÷ {f.qty} {plural(f.qty, 'проданную штуку', 'проданные штуки', 'проданных штук')} "

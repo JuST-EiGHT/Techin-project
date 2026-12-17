@@ -261,7 +261,9 @@ async def test_price_uses_returns_ads_and_storage_facts(client, tokens, sessions
     await pnl_cache.invalidate(uid)
     i = (await calc(client, tokens, a.id))["inputs"]
     assert D(i["storage"]) == 11 and i["sources"]["storage"] == "по отчёту Ozon о размещении за 90 дн."  # 44 / 4
-    assert D((await calc(client, tokens, b.id))["inputs"]["storage"]) == 11  # 22 / 2
+    # B: 22 ₽ за 90 дней на 2 продажи — 11 ₽ на продажу больше хранения за 30 дней: потолок (решение владельца
+    # 17.12.2026) — 22 ÷ 90 × 30 = 7,33 ₽; у A (44 ÷ 4 = 11 < 14,67) потолок не мешает
+    assert D((await calc(client, tokens, b.id))["inputs"]["storage"]) == D("7.33")
 
     rows = (await client.get("/api/v1/pnl/by-product", params={
         "date_from": day.isoformat(), "date_to": day.isoformat()}, headers=auth(tokens))).json()
