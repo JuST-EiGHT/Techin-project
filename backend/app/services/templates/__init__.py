@@ -6,7 +6,7 @@
 """
 
 from app.services.templates.build import INSTRUCTION_SHEET, MEDIA_TYPES, build_csv, build_file, build_xlsx
-from app.services.templates.read import Table, TableRow, TemplateError, read_table
+from app.services.templates.read import Table, TableRow, TemplateError, read_table, sheet_rows
 from app.services.templates.spec import ERROR_COLUMN, Column, TemplateSpec
 from app.services.templates.values import (
     FORMULA,
@@ -44,4 +44,5 @@ __all__ = [
     "parse_rate",
     "rate_text",
     "read_table",
+    "sheet_rows",
 ]

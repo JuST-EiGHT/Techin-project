@@ -1,4 +1,5 @@
-"""Загрузка поставок (шаг 10.23a): документ поставщика PDF или шаблон «Поставки списком» (XLSX / CSV, правило 14).
+"""Загрузка поставок (шаг 10.23a): документ поставщика (PDF, Excel .xls / .xlsx) или шаблон «Поставки списком»
+(XLSX / XLS / CSV, правило 14).
 
 Сначала предпросмотр — что в документе, какие артикулы нашлись в каталоге, цена из справочника, сумма, ошибки по
 строкам; применяется после подтверждения. Та же поставка (поставщик, № и дата) загружена снова: состав тот же —
@@ -37,7 +38,9 @@ from app.services.templates import (
     parse_day,
     parse_key,
     read_table,
+    sheet_rows,
 )
+from app.services.templates.read import is_xls
 
 MAX_ROWS = 20_000
 MAX_FILE_NAME = 255
@@ -99,9 +102,17 @@ def parse_upload(content: bytes, filename: str) -> tuple[list[Doc], str]:
     if is_pdf(content, filename):
         return [supplier_docs.parse_pdf(content)], "pdf"
     try:
-        table = read_table(SPEC, content, filename, MAX_ROWS)
+        table = read_table(SPEC, content, filename, MAX_ROWS, allow_xls=True)
     except TemplateError as exc:
-        raise DocError(str(exc)) from exc
+        if str(exc) != SPEC.missing_columns:
+            raise DocError(str(exc)) from exc
+        # колонок шаблона нет — значит, это документ поставщика в Excel / CSV: шапка над таблицей, как в PDF
+        try:
+            sheets = sheet_rows(content, filename, allow_xls=True)
+        except TemplateError as err:
+            raise DocError(str(err)) from err
+        fmt = "xls" if is_xls(content, filename) else "xlsx" if content[:2] == b"PK" else "csv"
+        return [supplier_docs.parse_sheets(sheets, fmt)], fmt
     docs: dict[tuple, Doc] = {}
     for t in table.rows:
         raw = t.values
@@ -130,7 +141,7 @@ def parse_upload(content: bytes, filename: str) -> tuple[list[Doc], str]:
         if not article:
             errors.append("нет артикула")
         doc = docs.setdefault((number, day, supplier), Doc(number=number, day=day, supplier=supplier,
-                                                          source=table.format))
+                                                          source=table.format, template=True))
         text = "; ".join(errors)
         doc.lines.append(DocLine(line=t.line, article=article or "", qty=qty, name=name, sold_before=sold,
                                  error=(text[:1].upper() + text[1:]) if text else None))
@@ -170,7 +181,7 @@ async def preview(
             given = sold_before.get(f"{doc.number}|{doc.day}|{ln.article}")
             if given is not None:
                 ln.sold_before = given
-            elif ln.sold_before == 0 and doc.source == "pdf":
+            elif ln.sold_before == 0 and not doc.template:  # документ поставщика ещё раз — «уже продано ранее» прежнее
                 ln.sold_before = previous.get(normalize(ln.article), 0)
             if ln.error is None and ln.qty is not None and not 0 <= ln.sold_before <= ln.qty:
                 ln.error = f"«Уже продано ранее» — от 0 до {ln.qty} шт."
