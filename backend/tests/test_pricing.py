@@ -269,3 +269,46 @@ async def test_extra_expenses_shop_and_product(client, tokens, sessions):
     assert r.status_code == 404
     r = await client.put(f"/api/v1/price/extras/{a}", json={"extra_pct": "95"}, headers=auth(tokens))
     assert r.status_code == 400
+
+
+async def test_admin_price_check(client, tokens, sessions):
+    """`admin.sh price-check EMAIL АРТИКУЛ` (правка 14.12.2026): входные данные расчёта и откуда они, разбор с «?»,
+    «Прибыль по товарам» за 30 дней и окна расчёта, строки начислений — цифры те же, что в «Расчёте цены»; только
+    чтение. Артикул — без учёта регистра; чужого или несуществующего — понятная ошибка."""
+    from tests.conftest import USER
+    from tests.test_deploy import run_admin
+
+    p = await seed(sessions, await user_id_of(client, tokens))
+    d = await calc(client, tokens, p["A"].id)
+    code, text = await run_admin(sessions, "price-check", USER["email"], "art-a")
+    assert code == 0, text
+    assert "товар ART-A" in text and "logistics: 60" in text and "по начислениям за 90 дн." in text
+    assert f"минимальная {d['result']['min_price']}" in text and "profit: 102.92" in text
+    assert d["result"]["explain"]["logistics"] in text  # «?» строки — тот же текст, что в интерфейсе
+    assert "окно расчёта 90 дн." in text and "продано, шт.: 4" in text
+    assert text.count("| Выручка | revenue | 459") == 4 and "| Логистика | logistics | -60" in text
+
+    code, text = await run_admin(sessions, "price-check", USER["email"], "НЕТ-ТАКОГО")
+    assert code == 1 and "НЕТ-ТАКОГО" in text
+
+
+async def test_removal_not_in_price_logistics(client, tokens, sessions):
+    """Вывоз остатков со склада (решение владельца 14.12.2026) — расход на остаток, а не на продажу: в «Прибыли по
+    товарам» он остаётся в логистике и прочем (Ozon его удержал), а в логистику на 1 шт. расчёта цены не входит."""
+    uid = await user_id_of(client, tokens)
+    p = await seed(sessions, uid)
+    day = today_msk() - timedelta(days=3)
+    async with sessions() as db:
+        for n, (kind, amount) in enumerate((("Вывоз товара со склада силами Ozon: Доставка курьером", "-270"),
+                                            ("Подготовка товара к вывозу: Валид", "-180")), 10):
+            db.add(Accrual(user_id=uid, product_id=p["A"].id, type_name=kind, accrual_date=day, amount=D(amount),
+                           quantity=9, source="api", sync_scope=f"removal:{day}", line_no=n))
+        await db.commit()
+    await pnl_cache.invalidate(uid)
+    d = await calc(client, tokens, p["A"].id)
+    assert D(d["inputs"]["logistics"]) == 60  # как без вывоза: 240 ₽ за 4 продажи
+    assert "Вывоз со склада (270,00 ₽) не считаем" in d["result"]["explain"]["logistics"]
+    r = await client.get("/api/v1/pnl/by-product", params={"date_from": str(day), "date_to": str(day)},
+                         headers=auth(tokens))
+    item = next(i for i in r.json()["items"] if i["offer_id"] == "ART-A")
+    assert (D(item["logistics"]), D(item["other"])) == (D("-330"), D("-180"))  # P&L — как удержал Ozon

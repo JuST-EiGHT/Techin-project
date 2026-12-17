@@ -6,6 +6,7 @@
 #   ./scripts/admin.sh invites | users | revoke-invite ID | deactivate EMAIL | activate EMAIL | unblock EMAIL
 #   ./scripts/admin.sh supply-recs-check you@mail.ru            что Ozon отвечает на рекомендации поставок
 #   ./scripts/admin.sh telegram-check you@mail.ru [--send]      почему не приходят уведомления в Telegram
+#   ./scripts/admin.sh price-check you@mail.ru АРТИКУЛ          из чего сложился расчёт цены товара
 #   ./scripts/admin.sh --help                                  все команды
 set -euo pipefail
 exec "$(dirname "$0")/compose.sh" exec api python -m app.admin "$@"
