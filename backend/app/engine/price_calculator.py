@@ -90,6 +90,9 @@ class PriceParams:
     tax: UnitTax = field(default_factory=UnitTax)
     extra_pct: Decimal = ZERO  # E — доп. расходы продавца, % от цены (не услуги Ozon: без вычета НДС услуг)
     returns: Decimal = ZERO  # R — возвраты и невыкупы на 1 проданную шт., ₽ (обратная логистика, обработка; 4.2a)
+    # W — доля товара, возвращённого после покупки, на 1 проданную шт.: его себестоимость списывается — продать
+    # снова нельзя (решение владельца 18.12.2026); невыкуп возвращается целым и не списывается
+    writeoff_share: Decimal = ZERO
 
     @property
     def shares_pct(self) -> Decimal:
@@ -107,13 +110,14 @@ def coefficients(p: PriceParams) -> tuple[Decimal, Decimal]:
     net = HUNDRED / (HUNDRED + t.vat_pct)  # доля цены без НДС с продаж
     shares = p.shares_pct / HUNDRED
     ozon_fixed = p.logistics + p.storage + p.returns
+    goods = p.cost * (1 + p.writeoff_share)  # проданная штука и списанные возвращённые на одну продажу
     if t.vat_deduct:  # всё без НДС: НДС поставщика и услуг Ozon — к вычету
         services = HUNDRED / (HUNDRED + t.services_vat_pct)
         alpha = net - shares * services
-        beta = ozon_fixed * services + p.other + p.cost
+        beta = ozon_fixed * services + p.other + goods
     else:
         alpha = net - shares
-        beta = ozon_fixed + p.other + p.cost * p.supplier_vat
+        beta = ozon_fixed + p.other + goods * p.supplier_vat
     alpha -= net * t.income_tax_pct / HUNDRED
     alpha -= p.extra_pct / HUNDRED  # свои расходы долей цены — не услуги Ozon, НДС с них не вычитается
     return alpha, beta
@@ -174,6 +178,7 @@ class Breakdown:
     net: Decimal  # останется после налога на прибыль
     extra: Decimal = ZERO  # доп. расходы продавца, % от цены → ₽
     returns: Decimal = ZERO  # возвраты и невыкупы на 1 шт. (4.2a)
+    writeoff: Decimal = ZERO  # списание возвращённого после покупки товара на 1 шт., с НДС поставщика (18.12.2026)
 
 
 def breakdown(p: PriceParams, price: Decimal) -> Breakdown:
@@ -183,14 +188,15 @@ def breakdown(p: PriceParams, price: Decimal) -> Breakdown:
     ad = price * p.ad_pct / HUNDRED
     extra = price * p.extra_pct / HUNDRED
     cost = p.cost * p.supplier_vat
+    writeoff = cost * p.writeoff_share
     out_vat = price * t.vat_pct / (HUNDRED + t.vat_pct)
     vat = out_vat
     if t.vat_deduct:
         services = commission + acquiring + ad + p.logistics + p.storage + p.returns
-        vat -= cost - p.cost + services * t.services_vat_pct / (HUNDRED + t.services_vat_pct)
+        vat -= (cost - p.cost) * (1 + p.writeoff_share) + services * t.services_vat_pct / (HUNDRED + t.services_vat_pct)
     income_tax = (price - out_vat) * t.income_tax_pct / HUNDRED
-    profit = (price - commission - acquiring - ad - extra - p.logistics - p.returns - p.storage - p.other - cost - vat
-              - income_tax)
+    profit = (price - commission - acquiring - ad - extra - p.logistics - p.returns - p.storage - p.other - cost - writeoff
+              - vat - income_tax)
     profit_tax = max(profit, ZERO) * t.profit_tax_pct / HUNDRED
 
     def q(v: Decimal) -> Decimal:
@@ -200,7 +206,7 @@ def breakdown(p: PriceParams, price: Decimal) -> Breakdown:
         price=q(price), commission=q(commission), acquiring=q(acquiring), ad=q(ad), logistics=q(p.logistics),
         storage=q(p.storage), other=q(p.other), cost=q(cost), vat=q(vat), income_tax=q(income_tax), profit=q(profit),
         margin=q(profit / price * HUNDRED) if price > 0 else None, profit_tax=q(profit_tax), net=q(profit - profit_tax),
-        extra=q(extra), returns=q(p.returns),
+        extra=q(extra), returns=q(p.returns), writeoff=q(writeoff),
     )
 
 
@@ -290,6 +296,9 @@ class PerSale:
     smoothed: bool  # отправок мало — выкуп с учётом магазина
     trips_per_sale: Decimal  # = 1 / выкуп
     backs_per_sale: Decimal  # невыкупов и возвратов на одну продажу
+    returned_per_sale: Decimal = ZERO  # возвратов после покупки на одну продажу — доля списанного товара (18.12.2026)
+    own_returned: Decimal = ZERO  # то же по товару, без магазина
+    shop_returned: Decimal | None = None  # то же по магазину
 
 
 def per_sale(product: Trips, shop: Trips | None) -> PerSale:
@@ -305,6 +314,7 @@ def per_sale(product: Trips, shop: Trips | None) -> PerSale:
         per_back = product.back / product.backs
     else:
         per_back = shop.back / shop.backs if shop and shop.backs else None
+    shop_r = Decimal(shop.returned) / shop.sold if shop and shop.sold else None
     if product.trips >= MIN_TRIPS or shop_b is None:
         b, c, smoothed = own_b, Decimal(product.returned) / trips, False
         logistics, returns = product.forward / sold, product.back / sold  # ровно факт
@@ -321,5 +331,6 @@ def per_sale(product: Trips, shop: Trips | None) -> PerSale:
         per_trip=per_trip.quantize(CENT, ROUND_HALF_UP),
         per_back=None if per_back is None else per_back.quantize(CENT, ROUND_HALF_UP), per_back_shop=per_back_shop,
         buyout=b, own_buyout=own_b, shop_buyout=shop_b, smoothed=smoothed,
-        trips_per_sale=1 / b, backs_per_sale=(1 - b + c) / b,
+        trips_per_sale=1 / b, backs_per_sale=(1 - b + c) / b, returned_per_sale=c / b,
+        own_returned=Decimal(product.returned) / sold, shop_returned=shop_r,
     )

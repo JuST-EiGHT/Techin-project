@@ -57,6 +57,8 @@ def group_of(type_name: str) -> str:
         return "commission"
     if any(w in t for w in RETURNS_WORDS) and not any(w in t for w in NOT_RETURNS_WORDS):
         return "returns"
+    if "временн" in t and "размещени" in t:  # «Временное размещение товара партнёрами» — невыкуп ждёт в пункте выдачи
+        return "returns"
     if any(w in t for w in STORAGE_WORDS):
         return "storage"
     if any(w in t for w in ADS_WORDS):

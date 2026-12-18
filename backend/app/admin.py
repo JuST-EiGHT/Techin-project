@@ -350,7 +350,7 @@ def _plain(value):
 
 
 PRICE_CHECK_LINES = ("price", "commission", "acquiring", "ad", "extra", "logistics", "returns", "storage", "other",
-                     "cost", "vat", "income_tax", "profit")
+                     "cost", "writeoff", "vat", "income_tax", "profit")
 
 
 async def price_check(db: AsyncSession, args, out, _ask) -> None:

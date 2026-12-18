@@ -110,6 +110,24 @@ def _storage(ctx: PricingContext, inputs: Inputs, amount: Decimal) -> str:
     return "Данных о хранении нет — 0 ₽."
 
 
+def _writeoff(inputs: Inputs, amount: Decimal) -> str:
+    """Списание возвращённого товара (решение владельца 18.12.2026)."""
+    share, src, f = inputs.writeoff_share, inputs.sources.get("writeoff") or "", inputs.facts
+    head = ("Товар, который вернули после покупки, снова не продать — его себестоимость списываем. Невыкуп возвращается "
+            "целым и не списывается.")
+    calc_text = f"{rub(inputs.cost * inputs.supplier_vat)} × {_share(share)} = {rub(amount)}."
+    if f is not None and f.per_sale is not None and f.trips is not None:
+        ps, t = f.per_sale, f.trips
+        own = f"У товара за {f.days} дн. вернули {t.returned} из {t.sold} проданных"
+        if ps.smoothed and ps.shop_returned is not None:
+            return (f"{head} {own} — отправок меньше {calc.MIN_TRIPS}, поэтому доля с учётом магазина за год "
+                    f"({_share(ps.shop_returned)}): {_share(share)} на продажу. {calc_text}")
+        return f"{head} {own}: {_share(share)} на продажу. {calc_text}"
+    if src.startswith("по магазину"):
+        return f"{head} Товар не продавался — доля возвратов магазина за год: {_share(share)}. {calc_text}"
+    return f"{head} {calc_text}"
+
+
 def _ad(ctx: PricingContext, inputs: Inputs, price: Decimal, amount: Decimal) -> str:
     share, src, f = inputs.ad_pct, inputs.sources.get("ad_pct") or "", inputs.facts
     calc_text = _of_price(price, share, amount)
@@ -151,6 +169,8 @@ def explain(ctx: PricingContext, inputs: Inputs, b: calc.Breakdown) -> dict[str,
                         f"{_of_price(price, inputs.extra_pct, b.extra)}")
     if b.storage:
         out["storage"] = _storage(ctx, inputs, b.storage)
+    if b.writeoff:
+        out["writeoff"] = _writeoff(inputs, b.writeoff)
     if b.other:
         out["other"] = f"Прочие расходы на 1 шт. ({_own(inputs.sources.get('other')) or 'ваши'}): {rub(b.other)}."
     if b.vat:

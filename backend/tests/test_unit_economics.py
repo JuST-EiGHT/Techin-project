@@ -228,21 +228,23 @@ async def test_price_uses_returns_ads_and_storage_facts(client, tokens, sessions
     # реклама: своя 2 % + без товара 5 % — делим по доле в продажах
     assert (D(i["ad_pct"]), D(f["ad_own_pct"]), D(f["ad_shared_pct"])) == (7, 2, 5)
     assert i["sources"]["ad_pct"] == "по начислениям за 90 дн."
-    # выкуп 4 из 5 доехавших (80 %); отправок меньше 20 — в расчёте выкуп с учётом магазина (6 из 7):
-    # (4 + 15 × 6/7) / 20 = 84,3 %; туда 240 ₽ / 5 = 48 ₽ за отправку → 48 / 0,843 = 56,95 ₽ на продажу;
-    # обратно 60 ₽ за невыкуп × (1 − 0,843) / 0,843 = 11,19 ₽ (правка 16.11.2026)
-    assert (D(i["returns"]), D(i["logistics"]), f["not_bought"], f["buyout_pct"]) == (D("11.19"), D("56.95"), 1, "80.0")
-    assert (f["buyout_used_pct"], f["shop_buyout_pct"], f["smoothed"]) == ("84.3", "85.7", True)
+    # выкуп 4 из 5 доехавших (80 %); отправок меньше 20 — в расчёте выкуп с учётом магазина за год (решение
+    # владельца 18.12.2026; было — за 30 дней, 6 из 7): 7 из 8 = 87,5 % (с продажей E 60 дней назад) →
+    # (4 + 15 × 0,875) / 20 = 85,625 %; туда 240 ₽ / 5 = 48 ₽ за отправку → 48 / 0,85625 = 56,06 ₽ на продажу;
+    # обратно 60 ₽ за невыкуп × (1 − 0,85625) / 0,85625 = 10,07 ₽ (правка 16.11.2026)
+    assert (D(i["returns"]), D(i["logistics"]), f["not_bought"], f["buyout_pct"]) == (D("10.07"), D("56.06"), 1, "80.0")
+    assert (f["buyout_used_pct"], f["shop_buyout_pct"], f["smoothed"]) == ("85.6", "87.5", True)
     # хранения по отчёту нет — среднее по магазину: 66 ₽ / 6 проданных = 11 ₽, оценка
     assert D(i["storage"]) == 11 and "оценка" in i["sources"]["storage"]
-    # α = 1 − 0,38 − 0,015 − 0,07 = 0,535; β = 200,08 + 56,95 + 11,19 + 11 = 279,22 → 521,91
+    # α = 1 − 0,38 − 0,015 − 0,07 = 0,535; β = 200,08 + 56,06 + 10,07 + 11 = 277,21 → 518,15
     r = d["result"]
-    assert r["min_price"] == "521.91" and r["current"]["returns"] == "11.19" and r["current"]["ad"] == "42.00"
+    assert r["min_price"] == "518.15" and r["current"]["returns"] == "10.07" and r["current"]["ad"] == "42.00"
+    assert r["current"]["writeoff"] == "0.00" and "writeoff" not in r["explain"]  # возвратов после покупки не было
     # «?» у строк — как посчитано, с цифрами (правка 16.11.2026)
     e = r["explain"]
-    assert "240,00 ₽ за 5 отправок: 48,00 ₽ за одну" in e["logistics"] and "≈ 56,95 ₽" in e["logistics"]
-    assert "в расчёте 84,3 % с учётом магазина (85,7 %)" in e["logistics"]
-    assert "60,00 ₽ за 1 невыкуп или возврат — 60,00 ₽ за один" in e["returns"] and "≈ 11,19 ₽" in e["returns"]
+    assert "240,00 ₽ за 5 отправок: 48,00 ₽ за одну" in e["logistics"] and "≈ 56,06 ₽" in e["logistics"]
+    assert "в расчёте 85,6 % с учётом магазина (87,5 %)" in e["logistics"]
+    assert "60,00 ₽ за 1 невыкуп или возврат — 60,00 ₽ за один" in e["returns"] and "≈ 10,07 ₽" in e["returns"]
     assert "товара («Звёздные товары» и др.) — 2 % его продаж" in e["ad"] and "— 5 % продаж магазина" in e["ad"]
     assert "600,00 ₽ × 7 % = 42,00 ₽" in e["ad"]
     assert e["storage"] == ("Оценка: отчёта Ozon о размещении за эти дни нет — всё хранение магазина за 30 дн. ÷ проданные "
@@ -377,3 +379,47 @@ async def test_window_by_trips(client, tokens, sessions):
     # за 30 дней 20 отправок — 30 дней: дорогая продажа 60 дней назад (200 ₽) не попадает
     assert (D(i["logistics"]), i["sources"]["ad_pct"]) == (D("30.00"), "по начислениям за 30 дн.")
     assert i["facts"]["smoothed"] is False and "30 дн." in i["logistics_text"]
+
+
+def test_partner_temporary_storage_is_returns():
+    """«Временное размещение товара партнёрами» — невыкуп ждёт в пункте выдачи: возвраты, а не хранение (18.12.2026)."""
+    from app.engine.product_pnl import group_of
+
+    assert group_of("Временное размещение товара партнерами") == "returns"
+    assert group_of("Временное размещение товара партнёрами") == "returns"
+    assert group_of("Размещение на складе") == "storage"
+
+
+async def test_writeoff_in_price_and_shop_year_cached(client, tokens, sessions):
+    """Возврат после покупки списывает товар в расчёте цены (у A: 1 из 4 проданных, отправок меньше 20 — с учётом
+    магазина за год); доли магазина за год считаются раз в сутки — синхронизация (сброс кэша P&L) их не пересчитывает."""
+    from unittest.mock import patch
+
+    from app.services import pricing
+
+    uid = await user_id_of(client, tokens)
+    p = await seed(sessions, uid)
+    a = p["A"]
+    day = today_msk() - timedelta(days=2)
+    async with sessions() as db:
+        await add_accrual(db, uid, "Возврат выручки", "-459", day, a, posting="RET-1")
+        await add_accrual(db, uid, "Обратная логистика", "-50", day, a, posting="RET-1")
+        await db.commit()
+    await pnl_cache.invalidate(uid)
+    calls = []
+    real = pricing.product_pnl.compute
+
+    async def counting(db, user_id, req, *a, **k):
+        calls.append((req.date_to - req.date_from).days)
+        return await real(db, user_id, req, *a, **k)
+
+    with patch.object(pricing.product_pnl, "compute", counting):
+        d = await calc(client, tokens, a.id)
+        await pnl_cache.invalidate(uid)  # как после синхронизации
+        await calc(client, tokens, a.id)
+    r, e = d["result"], d["result"]["explain"]
+    # себестоимость 200,08 ₽; доля: (1 + 15 × 1/7) / 20 ÷ выкуп — меньше 25 % (1 из 4 у товара), больше 0
+    assert D("0") < D(r["current"]["writeoff"]) < D("200.08") * D("0.25")
+    assert "вернули 1 из 4 проданных" in e["writeoff"] and "с учётом магазина за год" in e["writeoff"]
+    assert "Невыкуп возвращается целым" in e["writeoff"]
+    assert calls.count(pricing.LONG_DAYS - 1) == 1  # год — один раз за сутки, хотя кэш P&L сбросили

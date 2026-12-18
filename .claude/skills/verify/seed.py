@@ -90,6 +90,12 @@ async def main() -> None:
                     db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku, type_name=t,
                                    accrual_date=day, amount=amount, quantity=qty, source="api", sync_scope=f"day:{day}",
                                    line_no=k, raw_json={"operation": "x" * 1500}))
+                if random.random() < 0.05:  # ~5 % возвращают после покупки: «Списание возвращённого товара» в расчёте цены
+                    for t, amount in (("Возврат выручки", -price), ("Обратная логистика", Decimal(-50))):
+                        k += 1
+                        db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku, type_name=t,
+                                       accrual_date=day, amount=amount, quantity=1, source="api",
+                                       sync_scope=f"day:{day}", line_no=k))
             k += 1
             db.add(Accrual(user_id=user.id, type_name="Размещение товаров на складах", accrual_date=day, amount=Decimal(-40),
                            source="api", sync_scope=f"day:{day}", line_no=k))

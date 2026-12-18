@@ -18,7 +18,7 @@
 Чего не хватает — расчёта нет, а в ответе сказано, что указать.
 """
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -34,6 +34,7 @@ from app.models.promotion import Promotion, PromotionProduct
 from app.schemas.sync import utc
 from app.services import customer_price, product_pnl
 from app.services.costs import CostHistory, load_cost_history
+from app.services.pnl_cache import cache
 from app.services.pnl_service import PnLRequest
 from app.services.sync.finance import today_msk
 from app.services.sync.products import latest_prices
@@ -48,6 +49,7 @@ from app.services.user_settings import (
 )
 
 WINDOWS = (30, 90)  # дней продаж для логистики на штуку
+LONG_DAYS = 365  # доли выкупа и возвратов магазина — за год (решение владельца 18.12.2026: редкие случаи не раздувают цену)
 CENT = Decimal("0.01")
 
 FOR_ALL = "для всех товаров"  # источник значения: «Настройки → Цены» или «Сохранить для всех товаров» (правка 11.11.2026)
@@ -107,6 +109,7 @@ class ShopFacts:
     unattributed_ads_pct: Decimal = Decimal(0)  # реклама без товара / продажи магазина
     storage_by_report: bool = False  # хранение в окне поделено по отчёту о размещении
     trips: calc.Trips | None = None  # отправки магазина за окно — выкуп магазина для товаров с малым числом отправок
+    long: calc.Trips | None = None  # отправки магазина за год (LONG_DAYS) — доли выкупа и возвратов (18.12.2026)
 
 
 @dataclass(frozen=True)
@@ -147,6 +150,7 @@ class Inputs:
     facts: Facts | None = None  # факт товара за окно; None — товар не продавался 90 дней
     ad_own_pct: Decimal | None = None  # из рекламы: своя у товара (по факту) и без товара (доля магазина)
     ad_shared_pct: Decimal | None = None
+    writeoff_share: Decimal = Decimal(0)  # возвращённого после покупки на 1 продажу — его себестоимость списывается
     sources: dict[str, str] = field(default_factory=dict)  # поле → «из Ozon», «из справочника», «ваше» …
     missing: list[str] = field(default_factory=list)
 
@@ -199,6 +203,19 @@ class PricingContext:
         if shop.storage is not None:
             why = "товар не продавался" if own is None else "отчёта Ozon о размещении за эти дни нет"
             return shop.storage, f"среднее по магазину за {shop.days} дн. — {why}, оценка"
+        return Decimal(0), "нет данных"
+
+    def writeoff_for(self, offer_id: str) -> tuple[Decimal, str]:
+        """Доля списанного товара на одну продажу (18.12.2026): товар, возвращённый после покупки, не продать снова.
+        У товара — его возвраты (мало отправок — с учётом магазина, как выкуп); не продавался — магазин за год."""
+        own, shop = self.facts.get(offer_id), self.shop_facts.long or self.shop_facts.trips
+        if own is not None and own.per_sale is not None:
+            ps = own.per_sale
+            if ps.smoothed:
+                return ps.returned_per_sale, f"по товару за {own.days} дн. с учётом магазина за год"
+            return ps.returned_per_sale, f"по продажам товара за {own.days} дн."
+        if shop is not None and shop.sold:
+            return Decimal(shop.returned) / shop.sold, "по магазину за год — товар не продавался"
         return Decimal(0), "нет данных"
 
     def returns_for(self, offer_id: str) -> tuple[Decimal, str]:
@@ -255,6 +272,7 @@ class PricingContext:
         returns = pick("returns", ov.returns, None, "")
         if returns is None:
             returns, sources["returns"] = self.returns_for(product.offer_id)
+        writeoff, sources["writeoff"] = self.writeoff_for(product.offer_id)
         other = ov.other if ov.other is not None else mine_or_all("other", own.other if own else None)
         if ov.other is not None:
             sources["other"] = "ваше значение"
@@ -280,6 +298,7 @@ class PricingContext:
             logistics=logistics, storage=storage or Decimal(0), other=other or Decimal(0),
             target_margin_pct=margin, price=price, extra_pct=extra, returns=returns, sources=sources, missing=missing,
             facts=self.facts.get(product.offer_id), ad_own_pct=ad_own, ad_shared_pct=ad_shared,
+            writeoff_share=writeoff,
         )
 
     def params(self, inputs: Inputs) -> calc.PriceParams | None:
@@ -289,7 +308,7 @@ class PricingContext:
             cost=inputs.cost, supplier_vat=inputs.supplier_vat, commission_pct=inputs.commission_pct,
             acquiring_pct=inputs.acquiring_pct, ad_pct=inputs.ad_pct, logistics=inputs.logistics.per_unit,
             storage=inputs.storage, other=inputs.other, target_margin_pct=inputs.target_margin_pct, tax=self.tax,
-            extra_pct=inputs.extra_pct, returns=inputs.returns,
+            extra_pct=inputs.extra_pct, returns=inputs.returns, writeoff_share=inputs.writeoff_share,
         )
 
     def product_params(self, product: Product) -> calc.PriceParams | None:
@@ -352,6 +371,10 @@ async def load_logistics(
                 unattributed_ads_pct=_share(_d(un.get("ads")), sales), storage_by_report=by_report,
                 trips=_trips(qty, totals.get("not_bought", 0), totals.get("returned_qty", 0), logistics, back),
             )
+    long = await shop_long_trips(db, user_id, today)
+    if long is not None:
+        shop_facts = replace(shop_facts, long=long)
+    blend = long or shop_facts.trips  # с чем смешивать товар с малым числом отправок — магазин за год
     by_offer: dict[str, Logistics] = {}
     facts: dict[str, Facts] = {}
     for offer, windows in cand.items():
@@ -361,7 +384,7 @@ async def load_logistics(
         removal = max(-_d(item.get("removal_logistics")), Decimal(0))  # вывоз со склада — не расход на продажу
         forward = _d(item["logistics"]) + removal
         trips = _trips(qty, item.get("not_bought", 0), item.get("returned_qty", 0), forward, item.get("returns"))
-        ps = calc.per_sale(trips, shop_facts.trips)
+        ps = calc.per_sale(trips, blend)
         by_offer[offer] = Logistics(ps.logistics, "product", days, qty)
         storage_total = max(-_d(item.get("storage")), Decimal(0)) if by_report else None
         storage, capped = storage_per_sale(storage_total, qty, days, cap_days)
@@ -373,6 +396,24 @@ async def load_logistics(
             trips=trips, per_sale=ps, storage_total=storage_total, removal=removal,
         )
     return by_offer, shop, facts, shop_facts
+
+
+async def shop_long_trips(db: AsyncSession, user_id: uuid.UUID, today: date) -> calc.Trips | None:
+    """Отправки магазина за год (сколько есть данных): продано, невыкуплено, вернули после покупки, расходы туда (без
+    вывоза со склада) и обратно — доли выкупа и возвратов для всех товаров (решение владельца 18.12.2026). Считается
+    раз в сутки (`cache.daily`): год прибыли по товарам после каждой синхронизации нагружал бы сервер."""
+    async def build() -> dict:
+        data = await product_pnl.compute(
+            db, user_id, PnLRequest(today - timedelta(days=LONG_DAYS), today - timedelta(days=1)))
+        t, un = data["totals"], data["unallocated"].get("by_group") or {}
+        return {"sold": t["qty"], "not_bought": t.get("not_bought", 0), "returned": t.get("returned_qty", 0),
+                "forward": str(_d(t["logistics"]) - _d(t.get("removal_logistics"))),
+                "back": str(_d(t.get("returns")) + _d(un.get("returns")))}
+
+    raw = await cache.daily(user_id, "shop-trips", today, build)
+    if not raw["sold"]:
+        return None
+    return _trips(raw["sold"], raw["not_bought"], raw["returned"], raw["forward"], raw["back"])
 
 
 def storage_per_sale(total: Decimal | None, qty: int, days: int, cap_days: int | None) -> tuple[Decimal | None, bool]:

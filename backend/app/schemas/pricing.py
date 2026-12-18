@@ -127,6 +127,7 @@ class Breakdown(BaseModel):
     net: Decimal  # после налога на прибыль
     extra: Decimal = Decimal(0)  # доп. расходы продавца, ₽
     returns: Decimal = Decimal(0)  # возвраты и невыкупы на 1 шт. (4.2a)
+    writeoff: Decimal = Decimal(0)  # списание возвращённого после покупки товара на 1 шт. (18.12.2026)
 
 
 class CalcResult(BaseModel):
