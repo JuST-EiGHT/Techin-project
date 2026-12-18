@@ -219,7 +219,7 @@ export const BINDING: Record<NonNullable<Step['binding']>, string> = {
 
 export const FLOOR_BY: Record<Thresholds['floor_by'], string> = {
   margin: 'маржа «низкой маржи» из настроек',
-  cost: 'себестоимость с НДС + 5 %',
+  cost: 'себестоимость с НДС × 2',
   profit: 'минимальная допустимая прибыль',
 }
 

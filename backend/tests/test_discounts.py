@@ -324,7 +324,12 @@ async def test_approve_preview_apply_once_with_audit(sessions, client, tokens, o
 
 async def test_checks_loss_ack_and_hard_limits(sessions, client, tokens, ozon):
     user_id = await ready(sessions, client, tokens)
-    ozon.tasks = [task(1, SKU[1001], "300"), task(2, SKU[1002], "480"), task(3, SKU[1001], "500", qty=2)]
+    # защита — себестоимость с НДС × 2 (решение владельца 18.12.2026): при 164 ₽ продать в минус нельзя вовсе (граница
+    # 400,16 ₽ выше цены без убытка) — для проверки «в минус — только с «понимаю»» себестоимость 100 ₽: граница 244 ₽,
+    # без убытка — около 251 ₽, заявка по 245 ₽ — в минус, но не ниже защиты
+    await client.put(f"/api/v1/costs/{OFFER[1001]}", json={"cost_price": "100", "vat_multiplier": "1.22"},
+                     headers=auth(tokens))
+    ozon.tasks = [task(1, SKU[1001], "245"), task(2, SKU[1002], "480"), task(3, SKU[1001], "500", qty=2)]
     await sync(sessions, user_id)
     t1, t2, t3 = [await task_id(sessions, user_id, i) for i in (1, 2, 3)]
 
@@ -351,7 +356,7 @@ async def test_checks_loss_ack_and_hard_limits(sessions, client, tokens, ozon):
     r = await client.post(f"{URL}/apply", json={"batch_id": p["batch_id"], "accept_loss": True}, headers=auth(tokens))
     assert r.json()["applied"] == 1 and len(ozon.writes) == 1
 
-    # цена не ниже вашей — не скидка; количество больше запрошенного; ниже себестоимости × 1,05
+    # цена не ниже вашей — не скидка; количество больше запрошенного
     p = (await client.post(f"{URL}/preview", json=body((t3, {"price": "540"}),), headers=auth(tokens))).json()
     assert "это не скидка" in p["items"][0]["errors"][0]
     p = (await client.post(f"{URL}/preview", json=body((t3, {"quantity": 5}),), headers=auth(tokens))).json()

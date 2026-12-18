@@ -130,23 +130,27 @@ async def test_join_whole_stock_preview_then_confirm(sessions, client, tokens, o
 
 async def test_join_checks(sessions, client, tokens, ozon):
     env = await ready(sessions, client, tokens, ozon)
+    # защита — себестоимость с НДС × 2 (решение владельца 18.12.2026): при 164 ₽ в минус не войти вовсе — для проверки
+    # «в минус — только с «понимаю»» у 1001 себестоимость 100 ₽: граница 244 ₽, без убытка — около 251 ₽
+    await client.put(f"/api/v1/costs/{OFFERS[1001]}", json={"cost_price": "100", "vat_multiplier": "1.22"},
+                     headers=auth(tokens))
     path = url(env, 71003, 1001, "join")  # «Осенняя распродажа»: обычная акция, кандидат по 432 ₽ без максимума
     p = (await post(client, tokens, path)).json()
     assert (p["action_price"], p["stock"], p["stock_required"]) == ("432.00", 1, True)
     assert any("на складах сейчас 0" in w for w in p["warnings"])
     errors = lambda **body: post(client, tokens, path, **body)  # noqa: E731
     assert any("ниже обычной цены" in e for e in (await errors(action_price="600")).json()["errors"])
-    # себестоимость 164 × 1,22 × 1,05 = 210,08 — ниже нельзя
-    assert any("210,08" in e for e in (await errors(action_price="200")).json()["errors"])
-    # 300 ₽: 300 × 0,605 − 230,08 = −48,58 ₽ — в минус: без «понимаю» не применяется
-    p = (await errors(action_price="300")).json()
-    assert p["can_apply"] and p["needs_loss_ack"] and any("в минус: 48,58" in w for w in p["warnings"])
-    r = await post(client, tokens, path, action_price="300", confirm=True)
+    # себестоимость 100 × 1,22 × 2 = 244 — ниже нельзя
+    assert any("244,00" in e for e in (await errors(action_price="243")).json()["errors"])
+    # 245 ₽: 245 × 0,605 − 152 = −3,78 ₽ — в минус: без «понимаю» не применяется
+    p = (await errors(action_price="245")).json()
+    assert p["can_apply"] and p["needs_loss_ack"] and any("в минус: 3,78" in w for w in p["warnings"]), p["warnings"]
+    r = await post(client, tokens, path, action_price="245", confirm=True)
     assert r.status_code == 400 and "подтвердите" in r.json()["detail"] and ozon.writes == []
-    r = await post(client, tokens, path, action_price="300", stock=3, accept_loss=True, confirm=True)
+    r = await post(client, tokens, path, action_price="245", stock=3, accept_loss=True, confirm=True)
     assert r.status_code == 200 and r.json()["applied"]
     assert ozon.writes[-1][1]["products"] == [
-        {"product_id": 1001, "action_price": {"amount": "300.00", "currency": "RUB"}, "stock": "3"}]
+        {"product_id": 1001, "action_price": {"amount": "245.00", "currency": "RUB"}, "stock": "3"}]
     # нет себестоимости (1002) — нельзя: не проверить нижнюю границу цены
     p = (await post(client, tokens, url(env, 71003, 1002, "join"))).json()
     assert not p["can_apply"] and any("Нет себестоимости" in e for e in p["errors"])
@@ -235,3 +239,19 @@ def test_urgent_freeze():
     assert not is_urgent(datetime(2026, 10, 17, 21, 30, tzinfo=timezone.utc), now)  # послезавтра 00:30 МСК
     assert not is_urgent(datetime(2026, 10, 16, 8, 0, tzinfo=timezone.utc), now)  # уже наступила
     assert not is_urgent(None, now)
+
+
+async def test_admin_cost_floor_check(sessions, client, tokens, ozon):
+    """`admin.sh cost-floor-check EMAIL` (решение владельца 18.12.2026: защита — себестоимость с НДС × 2): какие цены
+    сейчас ниже защиты — ваша, минимальная, в акциях; товары без себестоимости — списком. Только чтение."""
+    from tests.conftest import USER
+    from tests.test_deploy import run_admin
+
+    await ready(sessions, client, tokens, ozon)
+    code, text = await run_admin(sessions, "cost-floor-check", USER["email"])
+    assert code == 0, text
+    assert "товаров 3, не ниже защиты 0, ниже — 2, без себестоимости — 1" in text
+    assert ("6000-2RS.C3.SRL.NAC.JP: защита 400.16 (себестоимость 164.00 × НДС 1.220 × 2) — минимальная 400.00; "
+            "в акции «Эластичный бустинг» 380.00") in text
+    assert "без себестоимости (цену и акции сервис не даст менять — правило 5): ACB305523.NAC.JP" in text
+    assert ozon.writes == []  # только чтение

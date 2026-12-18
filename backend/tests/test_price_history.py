@@ -29,13 +29,13 @@ async def rollback(client, tokens, change_id):
 
 async def test_rollback_without_pause_and_20_pct(client, tokens, sessions, ozon):  # noqa: F811
     env = await ready(client, tokens, sessions)
-    original = await change(client, tokens, env, "400", pid=1003)  # 499 → 400 (−19,8 %)
+    original = await change(client, tokens, env, "410", pid=1003)  # 499 → 410 (−17,8 %; ниже 400,16 — защита × 2)
     r = await rollback(client, tokens, original)
     assert r.status_code == 200, r.text
     p = r.json()
     # обратно — +24,8 %, и пауза час ещё идёт: для отката можно (решение владельца)
     assert (p["can_apply"], p["errors"]) == (True, [])
-    assert (p["price_before"], p["price_after"], p["change_pct"]) == ("400.00", "499.00", "24.8")
+    assert (p["price_before"], p["price_after"], p["change_pct"]) == ("410.00", "499.00", "21.7")
     assert p["rollback_of"]["id"] == original and p["rollback_of"]["price_before"] == "499.00"
     assert p["reason"].startswith("Откат изменения от ")
     assert len(ozon.imports) == 1  # предпросмотр отката в Ozon не ходит

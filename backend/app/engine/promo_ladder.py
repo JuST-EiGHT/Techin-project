@@ -110,7 +110,7 @@ class Econ:
     beta: Decimal
     target_margin: Decimal  # %, «Настройки → Цены»
     low_margin: Decimal  # %, порог «низкой маржи» — нижняя граница (решение 4)
-    cost_floor: Decimal | None = None  # себестоимость с НДС × 1,05 (§8)
+    cost_floor: Decimal | None = None  # себестоимость с НДС × 2 (§8)
     min_profit: Decimal = ZERO  # минимальная допустимая прибыль с продажи, ₽ (10.26)
 
     def profit(self, price: Decimal) -> Decimal:
@@ -136,7 +136,7 @@ class Thresholds:
 
     breakeven: Decimal
     floor: Decimal
-    floor_by: str  # margin — маржа «низкой маржи»; cost — себестоимость × 1,05; profit — минимальная прибыль
+    floor_by: str  # margin — маржа «низкой маржи»; cost — себестоимость × 2; profit — минимальная прибыль
     target: Decimal | None  # None — целевая маржа недостижима
     anchor: Decimal | None
 

@@ -13,7 +13,7 @@ POST /v1/actions/products/update, выход — POST /v2/actions/products/deact
 - акция не закончилась и не заморожена (после freeze_date Ozon не даёт менять список товаров и повышать цены);
 - товар — кандидат или участник этой акции по последней синхронизации;
 - цена в акции > 0, ниже обычной и не выше максимальной цены Ozon для участия;
-- цена в акции не ниже себестоимости с НДС × 1,05; без себестоимости — не проверить, значит нельзя (правило 5);
+- цена в акции не ниже себестоимости с НДС × 2; без себестоимости — не проверить, значит нельзя (правило 5);
 - данные Ozon не выглядят аномально: есть обычная цена, комиссия < 90 %;
 - одну пару товар × акция не меняем чаще раза в час (выход не ограничен — он убирает скидку);
 - маржа в минус — только с явным «понимаю» (accept_loss).
@@ -53,7 +53,7 @@ JOIN, UPDATE, LEAVE = "promotion.join", "promotion.update", "promotion.leave"
 ENTITY = PROMOTION_ENTITY
 UPDATE_PATH = "/v1/actions/products/update"
 DEACTIVATE_PATH = "/v2/actions/products/deactivate"
-# лимиты §8 — общие с изменением цен (services/price_safety): себестоимость с НДС × 1,05, час между изменениями пары
+# лимиты §8 — общие с изменением цен (services/price_safety): себестоимость с НДС × 2, час между изменениями пары
 # товар × акция, комиссия от 90 % — ошибка данных
 COST_FLOOR = price_safety.COST_FLOOR
 PAUSE = price_safety.PAUSE
@@ -181,7 +181,7 @@ async def join_preview(
             floor = (inputs.cost * inputs.supplier_vat * COST_FLOOR).quantize(CENT, ROUND_HALF_UP)
             if action_price < floor:
                 errors.append(
-                    f"Цена в акции ниже себестоимости с НДС + 5 % ({rub(floor)}) — так нельзя, это защита от ошибки."
+                    f"Цена в акции ниже себестоимости с НДС × 2 ({rub(floor)}) — так нельзя, это защита от ошибки."
                 )
         if regular is not None and regular > 0:
             discount = (regular - action_price) / regular * 100
