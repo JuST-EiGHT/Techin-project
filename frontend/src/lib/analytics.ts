@@ -15,6 +15,20 @@ export type MetricValues = {
   returned_qty: number | null
   returns_amount: string | null
   avg_price: string | null
+  // чем закончились заказы — по дню заказа, как в кабинете Ozon (шаг 10.8a; только с outcomes, иначе null)
+  ordered_units: number | null // заказано, шт., вместе с отменёнными
+  ordered_sum: string | null // заказано на сумму, ₽
+  cancelled_units: number | null
+  order_returns: number | null // возвращено из этих заказов
+  bought_units: number | null // выкуплено = заказано − отменено − возвращено (с теми, что ещё едут)
+  order_avg_price: string | null // средняя цена заказа
+}
+/** Только в итогах (outcomes): отменено после отправки, суммы отмен и возвратов, ещё в пути. */
+export type OutcomeExtra = {
+  cancelled_after_ship: number | null
+  cancelled_sum: string | null
+  order_returns_sum: string | null
+  in_transit: number | null
 }
 export type MetricPoint = MetricValues & {
   date_from: string
@@ -45,9 +59,9 @@ export type Metrics = {
   profit_kind: 'net' | 'before_tax'
   /** Маржа до налога — при profit_kind = net (рядом с маржой после налога). */
   margin_before_tax?: string | null
-  totals: MetricValues & { missing_days: number; orders_missing_days: number; missing_cost: number }
+  totals: MetricValues & OutcomeExtra & { missing_days: number; orders_missing_days: number; missing_cost: number }
   points: MetricPoint[]
-  previous: { date_from: string; date_to: string; coverage: MetricsCoverage; totals: MetricValues } | null
+  previous: { date_from: string; date_to: string; coverage: MetricsCoverage; totals: MetricValues & OutcomeExtra } | null
   changes: (Record<Exclude<keyof MetricValues, 'margin'>, string | null> & { margin_pp: string | null }) | null
   compare_note?: string | null
 }
@@ -69,7 +83,19 @@ export const METRICS: Record<MetricKey, { label: string; format: MetricFormat; u
   returned_qty: { label: 'Возвраты, шт.', format: 'qty', upIsGood: false },
   returns_amount: { label: 'Возвраты, ₽', format: 'rub', upIsGood: false },
   avg_price: { label: 'Средняя цена', format: 'rub', upIsGood: true },
+  ordered_units: { label: 'Заказано', format: 'qty', upIsGood: true },
+  ordered_sum: { label: 'Заказано на сумму', format: 'rub', upIsGood: true },
+  cancelled_units: { label: 'Отменено', format: 'qty', upIsGood: false },
+  order_returns: { label: 'Возвращено', format: 'qty', upIsGood: false },
+  bought_units: { label: 'Выкуплено', format: 'qty', upIsGood: true },
+  order_avg_price: { label: 'Средняя цена заказа', format: 'rub', upIsGood: true },
 }
+
+/** Показатели по дню заказа (отправления): их пропуски — дни без загруженных отправлений, а не без начислений. */
+export const ORDER_METRICS: ReadonlySet<MetricKey> = new Set<MetricKey>([
+  'orders', 'ordered_qty', 'ordered_amount', 'ordered_units', 'ordered_sum', 'cancelled_units', 'order_returns',
+  'bought_units', 'order_avg_price',
+])
 
 export function formatMetric(v: string | number | null, format: MetricFormat): string {
   if (v === null || v === undefined) return '—'
@@ -169,13 +195,15 @@ export function filterQuery(f: AnalyticsFilter, base = new URLSearchParams(), de
 }
 
 /** Параметры запроса /analytics/metrics. */
-export const metricsParams = (f: AnalyticsFilter) => ({
+export const metricsParams = (f: AnalyticsFilter, opts: { outcomes?: boolean } = {}) => ({
   date_from: f.range.from,
   date_to: f.range.to,
   granularity: f.granularity,
   ...(f.product ? { product_id: f.product } : {}),
   ...(f.category !== null ? { category_id: f.category } : {}),
   compare: f.compare ? 1 : 0,
+  // «Аналитика продаж» (10.8a): чем закончились заказы — только там
+  ...(opts.outcomes ? { outcomes: 1 } : {}),
 })
 
 const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек']

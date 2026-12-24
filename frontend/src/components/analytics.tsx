@@ -30,6 +30,7 @@ import {
   GRANULARITIES,
   type Granularity,
   METRICS,
+  ORDER_METRICS,
   type MetricKey,
   type MetricPoint,
   type Metrics,
@@ -87,9 +88,12 @@ export function useAnalyticsFilter(
 }
 
 /** Показатели по фильтру. Повторный запрос с тем же фильтром — из кэша сервера (5 минут, как P&L). */
-export function useMetrics(filter: AnalyticsFilter): { data: Metrics | null; error: string | null; loading: boolean } {
+export function useMetrics(
+  filter: AnalyticsFilter,
+  opts: { outcomes?: boolean } = {},
+): { data: Metrics | null; error: string | null; loading: boolean } {
   const [state, setState] = useState<{ data: Metrics | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true })
-  const query = JSON.stringify(metricsParams(filter))
+  const query = JSON.stringify(metricsParams(filter, opts))
   useEffect(() => {
     let alive = true
     setState((s) => ({ ...s, loading: true, error: null }))
@@ -354,7 +358,7 @@ function MetricTooltip({ active, payload, metric, data, drill }: { active?: bool
   const { point, events } = payload[0].payload
   const meta = METRICS[metric]
   const g = data.granularity
-  const missing = metric === 'orders' || metric === 'ordered_qty' || metric === 'ordered_amount' ? point.orders_missing_days : point.missing_days
+  const missing = ORDER_METRICS.has(metric) ? point.orders_missing_days : point.missing_days
   return (
     <TipBox href={drill.hrefFor(payload[0].payload)} touch={drill.touch}>
       <div className="mb-1 font-semibold">

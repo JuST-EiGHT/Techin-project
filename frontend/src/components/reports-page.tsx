@@ -130,7 +130,7 @@ function ReportCard({ report, onDelete, onUpdate }: { report: ReportItem; onDele
             Прибыльность за период →
           </Link>
           <Link href={`/dashboard/analytics/sales?${range}`} className="text-accent hover:underline">
-            Продажи за период →
+            Заказы за период →
           </Link>
         </div>
       )}

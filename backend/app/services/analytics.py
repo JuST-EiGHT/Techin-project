@@ -20,12 +20,13 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import leaders as lead
+from app.engine import order_outcomes as oo
 from app.engine import metrics as m
 from app.models.ozon_category import OzonCategory
 from app.models.posting import Posting, PostingItem, PostingSync
 from app.models.product import Product
 from app.models.sales_daily import SalesDaily
-from app.services import pnl_data, pnl_service, product_pnl
+from app.services import order_outcomes, pnl_data, pnl_service, product_pnl
 from app.services.dashboard import previous_period
 from app.services.pnl_cache import cache
 from app.services.sync.postings import is_cancelled
@@ -131,7 +132,7 @@ def _selected(result, offers: set[str]) -> tuple[Decimal, Decimal | None, Decima
 
 
 async def _days(db: AsyncSession, store_id: uuid.UUID, date_from: date, date_to: date,
-                products: list[Product] | None) -> tuple[dict[date, m.DayData], pnl_data.Coverage]:
+                products: list[Product] | None, outcomes: bool = False) -> tuple[dict[date, m.DayData], pnl_data.Coverage]:
     cov = await pnl_data.coverage(db, store_id, date_from, date_to, "auto")
     offers = None if products is None else {p.offer_id for p in products}
     days = {day: m.DayData() for day in cov.days}
@@ -165,6 +166,16 @@ async def _days(db: AsyncSession, store_id: uuid.UUID, date_from: date, date_to:
     for day, value in (await _orders(db, store_id, date_from, date_to, product_ids)).items():
         if value is not None:
             days[day].orders, days[day].ordered_qty, days[day].ordered_amount = value
+    if outcomes:  # «Аналитика продаж» (10.8a): чем закончились заказы дня — только там, остальным не нужно
+        rows, covered = await order_outcomes.load(db, store_id, date_from, date_to, offers)
+        per_day = oo.by_day(rows)
+        for day in covered:
+            o = per_day.get(day, oo.Outcome())
+            d = days[day]
+            d.ordered_units, d.ordered_sum, d.cancelled_units = o.ordered, o.ordered_sum, o.cancelled
+            d.cancelled_after_ship, d.cancelled_sum = o.cancelled_after_ship, o.cancelled_sum
+            d.order_returns, d.order_returns_sum = o.returned, o.returned_sum
+            d.bought_units, d.in_transit = o.bought, o.in_transit
     return days, cov
 
 
@@ -209,7 +220,8 @@ def _finish(totals: dict) -> dict:
     return t
 
 
-TOTAL_KEYS = (*m.VALUES, "missing_days", "orders_missing_days", "missing_cost")
+TOTAL_KEYS = (*m.VALUES, "cancelled_after_ship", "cancelled_sum", "order_returns_sum", "in_transit",
+              "missing_days", "orders_missing_days", "missing_cost")
 
 
 def _out(v):
@@ -235,6 +247,7 @@ def _coverage(cov: pnl_data.Coverage, days: dict[date, m.DayData]) -> dict:
 async def metrics(
     db: AsyncSession, store_id: uuid.UUID, date_from: date, date_to: date, granularity: str = "day",
     product_ids: list[uuid.UUID] | None = None, category_id: int | None = None, compare: bool = False,
+    outcomes: bool = False,
 ) -> dict:
     if granularity not in m.GRANULARITIES:
         raise AnalyticsError("Детализация: день, неделя или месяц")
@@ -244,19 +257,20 @@ async def metrics(
         raise AnalyticsError(str(exc)) from None
     product_ids = sorted(set(product_ids or []), key=str)
     params = {"from": date_from.isoformat(), "to": date_to.isoformat(), "g": granularity,
-              "products": [str(p) for p in product_ids], "category": category_id, "compare": compare}
+              "products": [str(p) for p in product_ids], "category": category_id, "compare": compare,
+              "outcomes": outcomes}
     if (hit := await cache.get(store_id, "metrics", params)) is not None:
         return hit
 
     products = await _products(db, store_id, product_ids, category_id)
-    days, cov = await _days(db, store_id, date_from, date_to, products)
+    days, cov = await _days(db, store_id, date_from, date_to, products, outcomes)
     totals, pnl = await _totals(db, store_id, date_from, date_to, products, days)
     points = m.series(days, date_from, date_to, granularity)
 
     prev = None
     if compare:
         prev_from, prev_to = previous_period(date_from, date_to)
-        prev_days, prev_cov = await _days(db, store_id, prev_from, prev_to, products)
+        prev_days, prev_cov = await _days(db, store_id, prev_from, prev_to, products, outcomes)
         prev_totals, prev_pnl = await _totals(db, store_id, prev_from, prev_to, products, prev_days)
         points = m.with_previous(points, m.series(prev_days, prev_from, prev_to, granularity))
         prev = {"date_from": prev_from, "date_to": prev_to, "coverage": _coverage(prev_cov, prev_days),

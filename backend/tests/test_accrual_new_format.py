@@ -56,13 +56,19 @@ async def _figures(client, tokens) -> dict:
     week = {"date_from": WEEK_FROM, "date_to": WEEK_TO}
     pnl = (await client.get("/api/v1/pnl", params=week, headers=auth(tokens))).json()
     products = (await client.get("/api/v1/pnl/by-product", params=week, headers=auth(tokens))).json()
-    sales = (await client.get("/api/v1/analytics/sales", params=week, headers=auth(tokens))).json()
+    # продажи по начислениям — по каждому товару по дням (`sales_daily`): «Аналитика продаж» с 10.8a — по заказам
+    sales = []
+    for offer in sorted(r["offer_id"] for r in products["items"]):
+        r = await client.get("/api/v1/sales/daily", params={**week, "offer_id": offer}, headers=auth(tokens))
+        assert r.status_code == 200, r.text
+        if any(d["qty_sold"] or d["qty_returned"] for d in r.json()["days"]):
+            sales.append((offer, [(d["date"], d["qty_sold"], d["qty_returned"], d["revenue"]) for d in r.json()["days"]]))
     return {
         "pnl": {k: pnl["pnl"][k] for k in ("effective_total", "owed", "profit_before_tax", "tax", "net", "margin")},
         "revenue": pnl["revenue_base"], "cost_sales": pnl["cost_sales"],
         "statement": [(r["key"], r["amount"]) for r in pnl["statement"]["rows"]],
         "products": sorted((r["offer_id"], r["qty"], r["revenue"], r["profit"]) for r in products["items"]),
-        "sales": sorted((r["product"]["offer_id"], r["sold_qty"], r["returned_qty"], r["revenue"]) for r in sales["items"]),
+        "sales": sales,
     }
 
 
