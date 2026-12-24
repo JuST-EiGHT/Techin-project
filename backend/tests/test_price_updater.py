@@ -127,7 +127,7 @@ async def test_preview_then_apply(client, tokens, sessions, ozon):
     p = r.json()
     assert (p["can_apply"], p["errors"], p["price_fresh"]) == (True, [], True)
     assert (p["price_before"], p["price_after"], p["change_pct"], p["change_rub"]) == ("540.00", "600", "11.1", "60.00")
-    assert (p["old_price"], p["min_price_ozon"], p["floor"]) == ("720.00", "400.00", "210.08")
+    assert (p["old_price"], p["min_price_ozon"], p["floor"]) == ("720.00", "400.00", "400.16")  # 200,08 × 2
     assert (p["allowed_from"], p["allowed_to"]) == ("432.00", "648.00")
     # калькулятор 4.2 (комиссия 38 %, эквайринг 1,5 %, логистика 30 ₽, налог не задан):
     # 540 × 0,605 − 200,08 − 30 = 96,62 ₽ (17,89 %) → 600 × 0,605 − 230,08 = 132,92 ₽ (22,15 %)

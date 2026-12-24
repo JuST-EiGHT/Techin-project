@@ -46,7 +46,7 @@ class PricePreview(BaseModel):
     min_price_ozon: Decimal | None  # минимальная цена в Ozon (для автоакций) — не меняется
     change_pct: Decimal | None
     change_rub: Decimal | None
-    floor: Decimal | None  # ниже нельзя: себестоимость с НДС × 1,05
+    floor: Decimal | None  # ниже нельзя: себестоимость с НДС × 2
     allowed_from: Decimal | None  # что можно поставить за один раз
     allowed_to: Decimal | None
     next_change_at: datetime | None  # пауза: раньше менять нельзя

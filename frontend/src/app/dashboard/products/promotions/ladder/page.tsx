@@ -692,13 +692,14 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
     onChange(choices.map((c) => (c.promotion_id === id ? { ...c, price } : c)))
   const setDays = (id: string, days: number | null) =>
     onChange(choices.map((c) => (c.promotion_id === id ? { ...c, days } : c)))
+  // правка 17.12: порядок — во всей цепочке ступеней (якорь — первая), а не только среди усиливающих
   const move = (s: Step, dir: -1 | 1) => {
-    const group = plan.steps.filter((x) => x.group === s.group && x.role === 'booster').sort((a, b) => a.position - b.position)
-    const i = group.findIndex((x) => x.promotion_id === s.promotion_id)
+    const chain = [...plan.steps]
+    const i = chain.findIndex((x) => x.promotion_id === s.promotion_id)
     const j = i + dir
-    if (j < 0 || j >= group.length) return
-    ;[group[i], group[j]] = [group[j], group[i]]
-    const order = new Map(group.map((x, n) => [x.promotion_id, n + 1]))
+    if (j < 0 || j >= chain.length) return
+    ;[chain[i], chain[j]] = [chain[j], chain[i]]
+    const order = new Map(chain.map((x, n) => [x.promotion_id, n + 1]))
     onChange(choices.map((c) => (order.has(c.promotion_id) ? { ...c, order: order.get(c.promotion_id)! } : c)))
   }
   return (
@@ -708,12 +709,15 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
       description="Отметьте, в какие акции входить. Сервис ставит цену каждой ступени ближе всего к цели в пределах, которые разрешает Ozon; можно вписать свою."
       action={
         <HelpTip label="Как считаем цену ступени">
-          Якорь (первая акция цикла) — целевая цена + запас, если Ozon разрешает; усиливающие акции (идут внутри дат якоря) —
-          ниже предыдущей ступени на {Number(plan.settings.step_pct)}–{Number(plan.settings.step_max_pct)} %. Цена в акции не выше
+          Якорь (первая ступень цикла) — акция с самой высокой ценой входа из идущих сейчас, цена — целевая + запас, если Ozon
+          разрешает; дальше каждая ступень — самая дорогая из акций, доступных в день её очереди (стрелками порядок можно
+          поменять, и якорь тоже), цена — ниже предыдущей ступени на {Number(plan.settings.step_pct)}–{Number(plan.settings.step_max_pct)} %. Цена в акции не выше
           цены входа Ozon и всегда ниже цены без скидок; ниже нижней границы — нельзя. Покупатель видит самую низкую цену из
           акций, поэтому ступени входят по очереди: следующая — когда предыдущая продержалась {plan.settings.hold_days} дн.
           (короткая акция — сколько идёт; у ступени можно задать свои дни — в пределах дат акции). «Выйти» — последний день
-          ступени: на следующий день входит следующая. Не успеть войти до заморозки или конца акции — «не помещается».
+          ступени: на следующий день входит следующая. Не успеть войти до заморозки или конца акции — «не помещается». Цикл
+          кончается, когда следующей ступени пришлось бы уйти ниже нижней границы (с неё — новый цикл, цена снова от цели
+          якоря), или когда прошли все акции.
         </HelpTip>
       }
       testid="ladder-steps"
@@ -901,7 +905,7 @@ function StepLine({ s, plan, busy, onToggle, onPrice, onDays, onMove, onTerms }:
     const v = own.trim().replace(',', '.')
     if ((v || null) !== (s.owner_price ? String(Number(s.owner_price)) : null)) onPrice(s.promotion_id, v ? v : null)
   }
-  const group = plan.steps.filter((x) => x.group === s.group && x.role === 'booster')
+  const at = plan.steps.findIndex((x) => x.promotion_id === s.promotion_id)
   return (
     <tr className="align-top" data-testid="ladder-step" data-status={s.status}>
       <td className="px-3 py-2">
@@ -918,12 +922,12 @@ function StepLine({ s, plan, busy, onToggle, onPrice, onDays, onMove, onTerms }:
         </div>
         <StepWhen s={s} />
         {(s.enter_day || s.status === 'no_fit') && <DaysInput s={s} busy={busy} hold={plan.settings.hold_days} onDays={onDays} />}
-        {s.role === 'booster' && group.length > 1 && (
+        {plan.steps.length > 1 && (
           <div className="mt-1 flex gap-1">
-            <Button size="sm" variant="ghost" disabled={busy || s.position === 2} onClick={() => onMove(s, -1)} aria-label="Раньше">
+            <Button size="sm" variant="ghost" disabled={busy || at === 0} onClick={() => onMove(s, -1)} aria-label="Раньше">
               ↑
             </Button>
-            <Button size="sm" variant="ghost" disabled={busy || s.position === group.length + 1} onClick={() => onMove(s, 1)} aria-label="Позже">
+            <Button size="sm" variant="ghost" disabled={busy || at === plan.steps.length - 1} onClick={() => onMove(s, 1)} aria-label="Позже">
               ↓
             </Button>
           </div>

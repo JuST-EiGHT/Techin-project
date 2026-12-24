@@ -207,7 +207,7 @@ export function PriceChangeModal({ product, current, onClose, onDone }: Props) {
               {p.allowed_from && p.allowed_to && (
                 <li>
                   За один раз сейчас можно от {rub(p.allowed_from)} до {rub(p.allowed_to)} (не больше 20 %, не ниже себестоимости с
-                  НДС + 5 %{p.old_price ? ', ниже зачёркнутой' : ''}).
+                  НДС × 2{p.old_price ? ', ниже зачёркнутой' : ''}).
                 </li>
               )}
               {p.old_price && <li>Зачёркнутая цена (до скидки) {rub(p.old_price)} — не меняется.</li>}

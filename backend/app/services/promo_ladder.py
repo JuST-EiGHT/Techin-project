@@ -282,7 +282,10 @@ class Plan:
 
 
 def saved_choices(data: ProductData) -> list[lad.Choice]:
-    return [lad.Choice(str(s.promotion_id), s.owner_order, s.owner_price, s.owner_days) for s in data.saved_steps]
+    # до правки 17.12 место было только у усиливающих (номер среди них), у якоря — нет: такой план — порядок по умолчанию
+    full = all(st.owner_order is not None for st in data.saved_steps)
+    return [lad.Choice(str(st.promotion_id), st.owner_order if full else None, st.owner_price, st.owner_days)
+            for st in data.saved_steps]
 
 
 def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.Choice] | None = None) -> Plan:
@@ -303,6 +306,12 @@ def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.C
         if data.version is not None:  # сохранённый план: не сделанные ступени держат свои цены, пока они допустимы
             planned = {str(st.promotion_id): st.price for st in data.saved_steps if st.price is not None}
     steps = lad.plan(data.promos, choices, data.price, th, data.econ, s, now, data.on_hand, planned)
+    # правка 17.12: порядок плана — явно, местом в цепочке (сохраняется и уходит на экран): порядок по умолчанию
+    # считается от сегодняшнего дня и не должен перестраивать план, по которому уже входят в акции
+    own = {c.key: c for c in choices}
+    choices = [lad.Choice(st.promo.key, n, own[st.promo.key].price if st.promo.key in own else None,
+                          own[st.promo.key].days if st.promo.key in own else None)
+               for n, st in enumerate(steps, start=1)]
     keys = {st.promo.key for st in steps}
     outside = [p for p in data.promos if p.participating and p.key not in keys]
     todo = lad.todos(steps, outside, data.price, data.old_price, th, data.econ, s, now, data.raise_state)
@@ -383,18 +392,18 @@ async def save(db: AsyncSession, user_id: uuid.UUID, product_id: uuid.UUID, choi
             raise LadderError(409, "У товара уже есть открытая лесенка — обновите страницу.") from exc
         reason, no = CREATED, 1
     else:
-        same = [(c.key, c.order, c.price) for c in choices] == [(c.key, c.order, c.price)
-                                                              for c in saved_choices(data)]
+        same = [(c.key, c.order, c.price) for c in plan.choices] == [(c.key, c.order, c.price)
+                                                                   for c in saved_choices(data)]
         reason = RECALCULATED if same else EDITED
         no = (data.version.no + 1) if data.version else 1
     version = PromoLadderVersion(
         id=uuid.uuid4(), ladder_id=ladder.id, no=no, created_at=now, reason=reason,
         settings={k: str(v) for k, v in settings_dict(ctx.settings).items()},
-        basis=plan_basis(data, [c.key for c in choices]), note=(note or "").strip() or None,
+        basis=plan_basis(data, [c.key for c in plan.choices]), note=(note or "").strip() or None,
     )
     db.add(version)
     await db.flush()  # версия — раньше ступеней: в Postgres внешний ключ ступени проверяется сразу (в SQLite тестов — нет)
-    order = {c.key: c.order for c in choices}
+    order = {c.key: c.order for c in plan.choices}  # правка 17.12: место каждой ступени — явно
     for st in plan.steps:
         db.add(PromoLadderStep(
             id=uuid.uuid4(), version_id=version.id, promotion_id=uuid.UUID(st.promo.key), group_no=st.group,

@@ -74,7 +74,7 @@ export function RollbackModal({ change, onClose, onDone }: { change: PriceHistor
             </dl>
             <p className="text-xs text-muted">
               Откат возвращает ровно прежнюю цену — без часовой паузы и лимита 20 %. Остальные проверки те же: не ниже себестоимости с
-              НДС + 5 %, ниже зачёркнутой.
+              НДС × 2, ниже зачёркнутой.
             </p>
             {p.errors.length > 0 && (
               <ul className="space-y-1 rounded-lg bg-bad/10 px-3 py-2 text-bad" data-testid="rollback-errors">

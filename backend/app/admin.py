@@ -14,6 +14,7 @@
   resync EMAIL                                загрузить заново из Ozon данные всех магазинов аккаунта (90 дней)
   telegram-check [EMAIL] [--send]             почему не приходят уведомления в Telegram: настройки, связь, бот, чат
   price-check EMAIL АРТИКУЛ                   из чего сложился расчёт цены товара: данные, разбор, начисления 30 и 90 дней
+  cost-floor-check EMAIL                      какие цены сейчас ниже защиты «себестоимость с НДС × 2»: цена, минимальная, в акциях
 
 Действия с пользователем пишутся в audit_log (action admin.*): журнал не меняется и не удаляется.
 """
@@ -23,7 +24,7 @@ import getpass
 import secrets
 import sys
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from pydantic import ValidationError
 from sqlalchemy import func, select
@@ -603,11 +604,70 @@ async def telegram_check(db: AsyncSession, args, out, _ask) -> None:
         out(f"   {i}. {p}")
 
 
+async def cost_floor_check(db: AsyncSession, args, out, _ask) -> None:
+    """Какие цены товаров сейчас ниже защиты «себестоимость с НДС × 2» (решение владельца 18.12.2026, было × 1,05):
+    ваша цена, минимальная цена Ozon и цены в акциях, где товар участвует. Ниже защиты сервис больше не даст ни
+    поменять цену, ни войти в акцию, ни одобрить заявку на скидку. Только чтение: в базу не пишет, в Ozon не ходит."""
+    from app.models.product import Product
+    from app.models.promotion import Promotion, PromotionProduct
+    from app.schemas.sync import utc
+    from app.services import price_safety, stores
+    from app.services.sync.finance import today_msk
+
+    user = await _user(db, args.email)
+    names = await stores.names(db, user.id)
+    today = today_msk()
+    now = datetime.now(UTC)
+    out(f"Защита: цена не ниже себестоимости с НДС × {price_safety.COST_FLOOR}. Сегодня (МСК): {today.isoformat()}")
+    for store in await stores.stores_of(db, user, active_only=True):
+        products = list((await db.execute(select(Product).where(
+            Product.user_id == store.id, Product.is_archived.is_(False)).order_by(Product.offer_id))).scalars())
+        snaps = await price_safety.latest_prices(db, [p.id for p in products])
+        history = await price_safety.load_cost_history(db, store.id)
+        vat_default = await price_safety.supplier_vat_multiplier(db, store.id, today)
+        promos: dict = {}
+        for row, promo in (await db.execute(
+                select(PromotionProduct, Promotion).join(Promotion, Promotion.id == PromotionProduct.promotion_id)
+                .where(Promotion.user_id == store.id, PromotionProduct.is_active.is_(True),
+                       PromotionProduct.left_at.is_(None)))).all():
+            if promo.date_to is None or utc(promo.date_to) > now:
+                promos.setdefault(row.product_id, []).append((promo.title, row.action_price))
+        below, no_cost, ok = [], [], 0
+        for p in products:
+            record = history.record_at(p.offer_id, today)
+            if record is None:
+                no_cost.append(p.offer_id)
+                continue
+            vat = record.vat_multiplier if record.vat_multiplier is not None else vat_default
+            floor = price_safety.cost_floor(record.cost_price * vat)
+            snap = snaps.get(p.id)
+            found = []
+            for what, value in (("цена", snap.price if snap else None), ("минимальная", snap.min_price if snap else None)):
+                if value and value > 0 and value < floor:
+                    found.append(f"{what} {value}")
+            for title, value in promos.get(p.id, []):
+                if value and value > 0 and value < floor:
+                    found.append(f"в акции «{title}» {value}")
+            if found:
+                below.append(f"   {p.offer_id}: защита {floor} (себестоимость {record.cost_price} × НДС {vat} × "
+                             f"{price_safety.COST_FLOOR}) — " + "; ".join(found))
+            else:
+                ok += 1
+        out("")
+        out(f"Магазин «{names.get(store.id) or store.store_name or store.id}»: товаров {len(products)}, не ниже защиты "
+            f"{ok}, ниже — {len(below)}, без себестоимости — {len(no_cost)}")
+        for line in below:
+            out(line)
+        if no_cost:
+            out("   без себестоимости (цену и акции сервис не даст менять — правило 5): " + ", ".join(no_cost[:30])
+                + (f" и ещё {len(no_cost) - 30}" if len(no_cost) > 30 else ""))
+
+
 COMMANDS = {
     "create-user": create_user, "reset-password": reset_password, "invite": invite, "invites": invites,
     "revoke-invite": revoke_invite, "users": users, "deactivate": deactivate, "activate": activate, "unblock": unblock,
     "resync": resync, "supply-recs-check": supply_recs_check, "telegram-check": telegram_check,
-    "price-check": price_check,
+    "price-check": price_check, "cost-floor-check": cost_floor_check,
 }
 
 
@@ -643,6 +703,8 @@ def parser() -> argparse.ArgumentParser:
     c = sub.add_parser("price-check", help="из чего сложился расчёт цены товара (только чтение)")
     c.add_argument("email")
     c.add_argument("offer", help="артикул товара")
+    c = sub.add_parser("cost-floor-check", help="какие цены ниже защиты «себестоимость с НДС × 2» (только чтение)")
+    c.add_argument("email")
     c = sub.add_parser("telegram-check", help="почему не приходят уведомления в Telegram (только чтение)")
     c.add_argument("email", nargs="?", help="только этот аккаунт (иначе — все подключённые)")
     c.add_argument("--send", action="store_true", help="отправить тестовое сообщение в подключённый чат")
