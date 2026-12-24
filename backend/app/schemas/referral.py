@@ -26,6 +26,18 @@ class RewardRule(BaseModel):
     type: Literal["percent", "currency"]
     value: Decimal
     defaults: bool
+    saved_amount: Decimal | None = None  # сохранено раньше в ₽ — `value` подобран процентом
+
+
+class RubPercentOut(BaseModel):
+    """Скидка в ₽ → процент: Ozon принимает промокоды только в процентах."""
+
+    amount: Decimal
+    percent: Decimal
+    typical_price: Decimal  # медиана цен товаров в продаже
+    typical_off: Decimal
+    min_off: Decimal  # у самого дешёвого товара
+    max_off: Decimal  # у самого дорогого
 
 
 class ReportCoverage(BaseModel):
@@ -214,6 +226,8 @@ class PurchaseList(BaseModel):
 
 
 class RuleUpdate(BaseModel):
+    """`currency` — желаемая скидка в ₽: сохраняется подобранный процент."""
+
     every: int = Field(..., ge=1, le=100)
     type: Literal["percent", "currency"]
     value: Decimal = Field(..., gt=0, le=1_000_000, decimal_places=2)

@@ -8,7 +8,11 @@ export type Target = 'product' | 'store'
 
 export type Program = { campaign_name: string; utm_source: string; utm_medium: string; store_url: string | null; defaults: boolean }
 
-export type RewardRule = { every: number; type: 'percent' | 'currency'; value: string; defaults: boolean }
+/** saved_amount — правило раньше сохранили в рублях, value — подобранный процент. */
+export type RewardRule = { every: number; type: 'percent' | 'currency'; value: string; defaults: boolean; saved_amount: string | null }
+
+/** Скидка в ₽ → целый процент: Ozon принимает промокоды только в процентах. */
+export type RubPercent = { amount: string; percent: string; typical_price: string; typical_off: string; min_off: string; max_off: string }
 
 /** Шаблон сообщения (11.10): текст с подстановками в фигурных скобках. */
 export type MessageTemplate = {
@@ -233,6 +237,8 @@ export type ActionRow = {
 
 export const saveRewardRule = (body: { every: number; type: 'percent' | 'currency'; value: string }) =>
   api.put<RewardRule>('/referral/reward-rule', body).then((r) => r.data)
+export const rubToPercent = (amount: string) =>
+  api.get<RubPercent>('/referral/reward-percent', { params: { amount } }).then((r) => r.data)
 export const previewAction = (body: {
   discount_type: 'percent' | 'currency'
   discount_value: string
@@ -253,6 +259,7 @@ export const markRewardSent = (rewardId: string, body: { channel: SentChannel; s
 /** Зачем (правило 15). */
 export const REWARD_WHY = {
   rule: 'Сколько выкупленных покупок друзей нужно для одного промокода. Засчитываются только выкупленные и не возвращённые заказы.',
+  discount: 'Ozon принимает скидку по промокоду только в процентах. Введите рубли — сервис подберёт целый процент, который даёт примерно столько же у товара с обычной для вашего магазина ценой. На дешёвых товарах скидка выйдет меньше, на дорогих — больше.',
   action: 'Промокоды выдаёт Ozon в акции «Скидка по промокоду». Скидку оплачиваете вы — поэтому в акцию попадают только товары, у которых со скидкой прибыль не ниже минимальной (Настройки → Прибыльность).',
   budget: 'Ozon остановит акцию, когда скидки по промокодам наберут эту сумму. По умолчанию — каждый код по самой дорогой цене из акции.',
 }

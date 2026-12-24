@@ -3,10 +3,15 @@
 Решение владельца 27.11.2026: награда — промокод со скидкой, но только если рентабельность не уходит в минус. Скидку
 оплачивает продавец: Ozon считает комиссию и прочее от цены со скидкой. Поэтому каждый товар проверяется калькулятором
 цены 4.2 при цене со скидкой: прибыль с продажи не ниже «минимальной допустимой прибыли» (настройка 10.26, по умолчанию
-0 ₽). Не прошёл — в акцию не попадает (причина — в предпросмотре)."""
+0 ₽). Не прошёл — в акцию не попадает (причина — в предпросмотре).
+
+С 17.11.2026 Ozon принимает скидку по промокоду только в процентах. Продавец может ввести рубли (решение владельца
+24.12.2026) — сервис подбирает целый процент, при котором у товара с обычной для магазина ценой (медиана) выйдет
+примерно столько же (`percent_for`)."""
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
+from statistics import median
 
 PERCENT, CURRENCY = "percent", "currency"
 DEFAULT_EVERY = 1  # промокод — за каждую выкупленную покупку друга
@@ -16,7 +21,7 @@ MAX_PERCENT = Decimal(90)
 MAX_CODES = 1000
 DEFAULT_DAYS = 90
 CENT = Decimal("0.01")
-OZON_TYPE = {PERCENT: "PERCENT", CURRENCY: "CURRENCY"}
+OZON_PERCENT = "PERCENT"  # `discount_type`: CURRENCY Ozon убрал 17.11.2026
 
 
 class RewardError(ValueError):
@@ -33,8 +38,8 @@ class Rule:
 def check_rule(every: int | None, type_: str | None, value: Decimal | None) -> Rule:
     if every is None or every < 1 or every > 100:
         raise RewardError("Награда — за каждые 1–100 выкупленных покупок друзей")
-    if type_ not in (PERCENT, CURRENCY):
-        raise RewardError("Скидка — в процентах или в рублях")
+    if type_ != PERCENT:
+        raise RewardError("Ozon принимает скидку по промокоду только в процентах")
     check_discount(type_, value)
     return Rule(every, type_, Decimal(value))
 
@@ -51,12 +56,42 @@ def earned(bought: int, every: int) -> int:
     return bought // every if every > 0 else 0
 
 
-def discounted(price: Decimal, type_: str, value: Decimal) -> Decimal:
+@dataclass(frozen=True)
+class RubPercent:
+    """Процент вместо рублей: сколько ₽ он даёт у обычного, самого дешёвого и самого дорогого товара."""
+
+    amount: Decimal  # сколько ₽ хотел продавец
+    percent: Decimal
+    typical_price: Decimal
+    typical_off: Decimal
+    min_off: Decimal
+    max_off: Decimal
+
+
+def percent_for(amount: Decimal, prices: list[Decimal]) -> RubPercent:
+    """Желаемая скидка в ₽ → целый процент (не меньше 1) по медиане цен: один дорогой товар её не сдвигает."""
+    check_discount(CURRENCY, amount)
+    prices = [p for p in prices if p > 0]
+    if not prices:
+        raise RewardError("Нет цен товаров, чтобы подобрать процент, — обновите товары из Ozon или введите скидку в процентах")
+    typical = Decimal(median(prices)).quantize(CENT, ROUND_HALF_UP)
+    pct = max((amount / typical * 100).quantize(Decimal(1), ROUND_HALF_UP), Decimal(1))
+    if pct > MAX_PERCENT:
+        raise RewardError(f"{rub(amount)} — больше {MAX_PERCENT:g} % обычной цены ваших товаров ({rub(typical)}). "
+                          "Уменьшите скидку")
+
+    def off(price: Decimal) -> Decimal:
+        return price - discounted(price, pct)
+    return RubPercent(amount, pct, typical, off(typical), off(min(prices)), off(max(prices)))
+
+
+def rub(v: Decimal) -> str:
+    return f"{v:,.2f}".replace(",", " ").replace(".", ",").removesuffix(",00") + " ₽"
+
+
+def discounted(price: Decimal, percent: Decimal) -> Decimal:
     """Цена для покупателя с промокодом; не ниже копейки."""
-    if type_ == PERCENT:
-        out = price * (Decimal(100) - value) / Decimal(100)
-    else:
-        out = price - value
+    out = price * (Decimal(100) - percent) / Decimal(100)
     return max(out, CENT).quantize(CENT, ROUND_HALF_UP)
 
 
@@ -85,8 +120,8 @@ def check_product(price: Decimal | None, unit_profit: Decimal | None, missing: l
     return ProductCheck(True, None)
 
 
-def check_action(type_: str, value: Decimal, start: date, end: date, codes: int, today: date) -> None:
-    check_discount(type_, value)
+def check_action(percent: Decimal, start: date, end: date, codes: int, today: date) -> None:
+    check_discount(PERCENT, percent)
     if start < today:
         raise RewardError("Начало акции — не раньше сегодняшнего дня")
     if end <= start:
@@ -97,13 +132,11 @@ def check_action(type_: str, value: Decimal, start: date, end: date, codes: int,
         raise RewardError(f"Промокодов — от 1 до {MAX_CODES}")
 
 
-def default_budget(type_: str, value: Decimal, prices: list[Decimal], codes: int) -> int:
+def default_budget(percent: Decimal, prices: list[Decimal], codes: int) -> int:
     """Бюджет акции (Ozon остановит акцию, когда он кончится): каждый код — по самой дорогой цене из акции."""
     if not prices:
         return 0
-    top = max(prices)
-    one = top * value / 100 if type_ == PERCENT else min(value, top)
-    return int((one * codes).to_integral_value(ROUND_CEILING))
+    return int((max(prices) * percent / 100 * codes).to_integral_value(ROUND_CEILING))
 
 
 def default_dates(today: date) -> tuple[date, date]:
