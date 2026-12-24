@@ -16,13 +16,15 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
-from app.engine import accrual_types
+from app.engine import accrual_types, ozon_price
+from app.integrations.xlsx.common import parse_number
+from app.integrations.xlsx.parsers.accrual import raw_price
 from app.integrations.xlsx.parsers.base import MISSING_COST_WARNING
 from app.models.accrual import SOURCE_API, SOURCE_XLSX, Accrual, AccrualDay, AccrualType
 from app.models.posting import Posting, PostingItem
 from app.models.product import Product
 from app.models.report import Report
-from app.schemas.report import ArticleSales, MissingCost, NormalizedReportData
+from app.schemas.report import ArticleSales, MissingCost, NormalizedReportData, OzonPrice
 from app.services.costs import CostHistory
 
 ZERO = Decimal(0)
@@ -126,6 +128,7 @@ class Line:
     accrual_id: uuid.UUID | None = None
     source: str | None = None  # api | xlsx
     report_id: uuid.UUID | None = None
+    price: Decimal | None = None  # полная цена за штуку у продажи: XLSX — сразу, API — после fill_api_prices
 
 
 async def load_lines(db: AsyncSession, user_id: uuid.UUID, cov: Coverage) -> list[Line]:
@@ -145,7 +148,10 @@ async def load_lines(db: AsyncSession, user_id: uuid.UUID, cov: Coverage) -> lis
             if cov.days.get(a.accrual_date) == SOURCE_XLSX and report is not None and report.id == a.report_id:
                 raw = a.raw_json or {}
                 name = product_name or raw.get("Название товара") or raw.get("название товара") or ""
-                lines.append(_line(a, a.type_name or "", a.offer_id, str(name)))
+                line = _line(a, a.type_name or "", a.offer_id, str(name))
+                if is_revenue(line):
+                    line.price = raw_price(raw)
+                lines.append(line)
     if any(s == SOURCE_API for s in cov.days.values()):
         res = await db.execute(
             select(Accrual, AccrualType.name_ru, Product.offer_id, Product.name)
@@ -204,6 +210,38 @@ async def order_prices(db: AsyncSession, user_id: uuid.UUID, lines: list[Line]) 
             if offer or product_offer:
                 out[(number, product_offer or offer)] = Decimal(price)
     return out
+
+
+async def fill_api_prices(db: AsyncSession, user_id: uuid.UUID, lines: list[Line]) -> None:
+    """Полная цена продаж из API: `seller_price` записи начисления или цена в заказе — что больше (после отмены баллов
+    01.12.2026 в начислении может остаться цена со скидкой). Нет ни того, ни другого — None."""
+    sales = {ln.accrual_id: ln for ln in lines if ln.source == SOURCE_API and is_revenue(ln)}
+    if not sales:
+        return
+    orders = await order_prices(db, user_id, lines)
+    ids = list(sales)
+    for i in range(0, len(ids), 5000):  # у PostgreSQL предел параметров запроса
+        res = await db.execute(
+            select(Accrual.id, Accrual.raw_json["posting"]["products"]).where(Accrual.id.in_(ids[i:i + 5000]))
+        )
+        for accrual_id, products in res.tuples():
+            line = sales[accrual_id]
+            found = [_seller_price(p) for p in products or [] if isinstance(p, dict) and str(p.get("sku")) == line.sku]
+            found.append(orders.get((line.posting_number or "", line.offer_id or "")))
+            line.price = max((p for p in found if p), default=None)
+
+
+def _seller_price(product: dict) -> Decimal | None:
+    price = (product.get("commission") or {}).get("seller_price")
+    return parse_number(price.get("amount")) if isinstance(price, dict) else None
+
+
+def price_of(lines: list[Line]) -> OzonPrice | None:
+    """Полная цена продаж и реальная комиссия по строкам; у строк API — после fill_api_prices."""
+    prices = ozon_price.Collector()
+    for ln in lines:
+        prices.add(ln.type_name, ln.amount, ln.price, ln.quantity)
+    return prices.result()
 
 
 def _line(a: Accrual, type_name: str, offer_id: str | None, name: str) -> Line:
@@ -297,6 +335,7 @@ def build(
         cost_sales=sum((a["cost"] for a in articles.values()), ZERO),
         by_type=by_type,
         late_points=late_points,
+        ozon_price=price_of(lines),
         by_article=by_article,
         missing_cost=[MissingCost(**m) for m in missing.values()],
         warnings=warnings,

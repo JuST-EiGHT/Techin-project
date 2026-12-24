@@ -139,6 +139,7 @@ def coverage_out(cov: pnl_data.Coverage) -> dict:
 async def compute(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest) -> dict:
     cov = await pnl_data.coverage(db, user_id, req.date_from, req.date_to, req.source)
     lines = await pnl_data.load_lines(db, user_id, cov)
+    await pnl_data.fill_api_prices(db, user_id, lines)
     costs = await load_cost_history(db, user_id)
     profiles = await load_profiles(db, user_id)
     row = profile_on(profiles, req.date_from)
@@ -202,6 +203,7 @@ async def compute(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest) -> dict
         "revenue_base": str(data.revenue_base) if has_data else None,
         "cost_sales": str(data.cost_sales.quantize(Decimal("0.01"))) if has_data else None,
         "by_type": {k: str(v) for k, v in data.by_type.items()},
+        "ozon_price": data.ozon_price.model_dump(mode="json") if data.ozon_price else None,
         "missing_cost": [m.model_dump() for m in data.missing_cost],
         "pnl": pnl,
         "tax_input": tax_input,  # внутреннее: налог с расходами бизнеса (pnl_statement), в ответ API не попадает
@@ -209,6 +211,14 @@ async def compute(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest) -> dict
         "calculated_at": datetime.now(timezone.utc).isoformat(),
         "from_snapshot": False,
     }
+
+
+async def _ozon_price(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest) -> dict | None:
+    lines = await pnl_data.load_lines(
+        db, user_id, await pnl_data.coverage(db, user_id, req.date_from, req.date_to, req.source))
+    await pnl_data.fill_api_prices(db, user_id, lines)
+    price = pnl_data.price_of(lines)
+    return price.model_dump(mode="json") if price else None
 
 
 async def get_pnl(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest) -> dict:
@@ -228,6 +238,9 @@ async def get_pnl(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest) -> dict
         snapshot = res.scalar_one_or_none()
         # снимок до шага 10.22 — без сумм для налога с расходами бизнеса: пересчитываем
         if snapshot is not None and not snapshot.stale and "tax_input" in snapshot.data_json:
+            if "ozon_price" not in snapshot.data_json:  # снимок до 24.12.2026 — цифры не трогаем, добавляем полную цену
+                snapshot.data_json = {**snapshot.data_json, "ozon_price": await _ozon_price(db, user_id, req)}
+                await db.commit()
             value = {**snapshot.data_json, "from_snapshot": True}
             await cache.set(user_id, "pnl", params, value)
             return value

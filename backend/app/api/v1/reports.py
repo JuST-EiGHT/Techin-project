@@ -34,7 +34,7 @@ from app.schemas.report import (
     ReportUpdate,
 )
 from app.services import audit
-from app.services import ozon_reports, product_pnl
+from app.services import ozon_reports, pnl_data, product_pnl
 from app.services import reports as svc
 from app.services import bank as bank_svc
 from app.services.stores import get_current_store
@@ -114,8 +114,12 @@ def _item(r: Report, ctx: PnLContext) -> dict:
 
 async def _detail(db: AsyncSession, r: Report) -> ReportDetail:
     ctx = await load_context(db, r.user_id)
+    summary = NormalizedReportData.model_validate(r.summary_json)
+    if summary.ozon_price is None and r.report_type == "accrual" and r.period_start and r.period_end:
+        # отчёт разобран до 24.12.2026 — полная цена есть в сохранённых строках
+        summary.ozon_price = pnl_data.price_of(await pnl_data.load_lines(db, r.user_id, pnl_data.report_coverage(r)))
     return ReportDetail(
-        **_item(r, ctx), file_size=r.file_size, summary=NormalizedReportData.model_validate(r.summary_json),
+        **_item(r, ctx), file_size=r.file_size, summary=summary,
         bank_hint=await bank_svc.payout_hint(db, r.user_id, r),
     )
 

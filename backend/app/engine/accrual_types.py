@@ -17,6 +17,7 @@ REVENUE, RETURN = "выручка", "возврат выручки"  # кано�
 REVENUE_NAMES = (REVENUE, "сумма реализации")
 RETURN_NAMES = (RETURN, "возврат суммы реализации")
 POINTS = "баллы за скидки"
+COMMISSION_WORDS = ("вознаграждени",)  # вознаграждение за продажу, возврат вознаграждения
 SERVICE_RECALC = "пересчет стоимости услуг"  # norm: ё → е
 POINTS_END = date(2026, 12, 1)  # с начислений этого дня баллы — не доход продавца (решение владельца 24.12.2026)
 
@@ -41,6 +42,11 @@ def is_return(type_name: str | None) -> bool:
 
 def is_points(type_name: str | None) -> bool:
     return norm(type_name) == POINTS
+
+
+def is_commission(type_name: str | None) -> bool:
+    """«Вознаграждение за продажу» и «Возврат вознаграждения»."""
+    return any(w in norm(type_name) for w in COMMISSION_WORDS)
 
 
 def is_late_points(type_name: str | None, day: date | None) -> bool:

@@ -30,10 +30,13 @@ def _money(v: Decimal | None) -> str | None:
     return None if v is None else str(Decimal(v).quantize(CENT))
 
 
-def _row_out(r: eng.Row, revenue: Decimal) -> dict:
+def _row_out(r: eng.Row, revenue: Decimal, base: Decimal) -> dict:
+    """base — от чего проценты строк: полная цена продаж (от неё комиссию считает Ozon); прибыль — от выручки."""
     return {
-        "key": r.key, "title": r.title, "amount": _money(r.amount), "kind": r.kind, "pct": _money(r.pct(revenue)),
-        "types": [{"name": n, "amount": _money(a)} for n, a in r.types],
+        "key": r.key, "title": r.title, "amount": _money(r.amount), "kind": r.kind,
+        "pct": _money(r.pct(revenue if r.key in eng.PROFIT_ROWS else base)),
+        "types": [{"name": n, "amount": _money(a), "pct": _money(eng.Row("", "", a, "line").pct(base))}
+                  for n, a in r.types],
         "categories": [pnl_business.category_out(c) for c in r.children],
     }
 
@@ -69,8 +72,10 @@ async def extend(db: AsyncSession, user_id: uuid.UUID, req: pnl_service.PnLReque
             Decimal(value["auto_total"]), Decimal(p["effective_total"]), Decimal(p["owed"]), cost_title,
             business["categories"] if business else None, tax, vat, p["tax_title"], net_ozon=_dec(p["net"]),
         )
+        price = value.get("ozon_price")
+        base = Decimal(price["full"]) if price else s.revenue
         statement = {
-            "rows": [_row_out(r, s.revenue) for r in s.rows],
+            "rows": [_row_out(r, s.revenue, base) for r in s.rows],
             "revenue": _money(s.revenue), "profit_ozon": _money(s.profit_ozon), "business": _money(s.business),
             "profit_before_tax": _money(s.profit), "tax": _money(s.tax), "vat": _money(s.vat), "net": _money(s.net),
             "margin": _money(s.margin), "tax_title": p["tax_title"], "tax_lines": lines,
