@@ -64,6 +64,12 @@ export type ArticleSales = {
   has_cost: boolean
 }
 
+/** Товар отчёта на 1 проданную штуку (GET /reports/{id}/units): нет себестоимости — null. */
+export type ReportUnits = {
+  cost_basis: 'with_vat' | 'without_vat'
+  items: Record<string, { profit: string | null; margin: string | null; roi: string | null }>
+}
+
 export type ReportSummary = {
   by_type: Record<string, string>
   by_article: Record<string, ArticleSales>

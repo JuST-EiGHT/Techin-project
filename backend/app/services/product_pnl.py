@@ -220,9 +220,23 @@ def _row(r: engine.ProductRow) -> dict:
         "other": _s(r.other), "removal": _s(r.removal), "removal_logistics": _s(r.removal_logistics),
         "total": _s(r.total), "by_posting": _s(r.by_posting),
         "cost": _s(r.cost), "unit_cost": _s(r.unit_cost), "cost_missing": r.cost_missing,
-        "profit": _s(r.profit), "margin": _s(r.margin),
+        "profit": _s(r.profit), "margin": _s(r.margin), "roi": _s(r.roi),
         "by_type": {k: _s(v) for k, v in sorted(r.by_type.items(), key=lambda kv: -abs(kv[1]))},
         "per_unit": engine.per_unit(r),
+    }
+
+
+async def report_units(db: AsyncSession, user_id: uuid.UUID, report: Report) -> dict:
+    """Прибыль на 1 шт., маржа и рентабельность проданных товаров отчёта — для «Продаж по товарам» на его странице. Расчёт —
+    «Прибыль по товарам» этого отчёта, с его поправкой НДС поставщика. Себестоимости нет — null, а не 0."""
+    if report.period_start is None or report.period_end is None:
+        raise PnLRequestError("У отчёта не определён период — прибыль по товарам не посчитать.")
+    vat = Decimal(report.vat_multiplier) if report.vat_multiplier is not None else None
+    value = await compute(db, user_id, PnLRequest(report.period_start, report.period_end, vat_multiplier=vat), report)
+    return {
+        "cost_basis": value["cost_basis"],
+        "items": {i["offer_id"]: {"profit": i["per_unit"]["profit"], "margin": i["margin"], "roi": i.get("roi")}
+                  for i in value["items"] if i["per_unit"]},
     }
 
 

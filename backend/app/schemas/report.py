@@ -216,3 +216,16 @@ class CoverageMonth(BaseModel):
 class CoverageOut(BaseModel):
     today: date
     months: list[CoverageMonth]
+
+
+class ReportUnit(BaseModel):
+    """Товар отчёта на 1 проданную штуку. Себестоимости нет — null, а не 0."""
+
+    profit: Decimal | None  # прибыль до налога на 1 шт.
+    margin: Decimal | None  # прибыль / выручка, %
+    roi: Decimal | None  # рентабельность: прибыль / себестоимость, %
+
+
+class ReportUnits(BaseModel):
+    cost_basis: Literal["with_vat", "without_vat"]
+    items: dict[str, ReportUnit]  # артикул → цифры

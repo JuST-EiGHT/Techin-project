@@ -17,15 +17,24 @@ import {
   ReportFigures,
   ReportHeading,
   type ReportDetail,
+  type ReportUnits,
   Warnings,
   fmtDateTime,
+  pctText,
   rub,
 } from '@/components/reports'
-import { Panel, Skeleton, Sub, buttonClass } from '@/components/ui'
+import { HelpTip, Panel, Skeleton, Sub, buttonClass } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
+import { marginTone } from '@/lib/products'
+import { useCostLabel, useLowMargin } from '@/lib/settings'
 import { SortTh, num, useSort } from '@/components/table'
 
-function ArticlesTable({ byArticle }: { byArticle: Record<string, ArticleSales> }) {
+/** units — прибыль на 1 шт., маржа и рентабельность (отчёт по начислениям); null — ещё считаются, undefined — их нет:
+ * в отчёте о реализации нет удержаний Ozon по товарам. */
+function ArticlesTable({ byArticle, units }: { byArticle: Record<string, ArticleSales>; units?: ReportUnits | null }) {
+  const low = useLowMargin()
+  const costLabel = useCostLabel()
+  const unit = (article: string) => units?.items[article]
   const rows = Object.entries(byArticle).sort((a, b) => Number(b[1].revenue) - Number(a[1].revenue))
   const s = useSort(rows, {
     article: ([article]) => article,
@@ -33,41 +42,73 @@ function ArticlesTable({ byArticle }: { byArticle: Record<string, ArticleSales> 
     revenue: ([, a]) => num(a.revenue),
     cost: ([, a]) => (a.has_cost ? num(a.cost) : null),
     total: ([, a]) => (a.has_cost ? num(a.total_cost) : null),
+    profit: ([article]) => num(unit(article)?.profit),
+    margin: ([article]) => num(unit(article)?.margin),
+    roi: ([article]) => num(unit(article)?.roi),
   })
   if (rows.length === 0) return null
+  const cost = units?.cost_basis === 'without_vat' ? 'себестоимость без НДС' : costLabel.replace(/^./, (c) => c.toLowerCase())
   return (
-    <Panel flush title="Продажи по товарам">
+    <Panel
+      flush
+      testid="report-articles"
+      title={
+        <span className="inline-flex items-center gap-1.5">
+          Продажи по товарам
+          {units && (
+            <HelpTip label="Как считаем прибыль, маржу и рентабельность" testid="report-articles-help">
+              Прибыль за 1 шт. = (начисления Ozon по товару − {cost}) / продано, до налога. Маржа = прибыль / выручка.
+              Рентабельность = прибыль / {cost}. Начисления без товара (часть рекламы, хранение) сюда не входят.
+            </HelpTip>
+          )}
+        </span>
+      }
+    >
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-soft/60 text-left text-xs font-medium text-muted">
             <tr>
-              <SortTh {...s.th('article')} kind="text" className="px-5 py-2 font-medium">
+              <SortTh {...s.th('article')} kind="text" className="py-2 pl-5 pr-3 font-medium">
                 Товар
               </SortTh>
-              <SortTh {...s.th('qty')} align="right" className="px-5 py-2 font-medium">
+              <SortTh {...s.th('qty')} align="right" className="px-3 py-2 font-medium">
                 Продано
               </SortTh>
-              <SortTh {...s.th('revenue')} align="right" className="px-5 py-2 font-medium">
+              <SortTh {...s.th('revenue')} align="right" className="px-3 py-2 font-medium">
                 Выручка
               </SortTh>
-              <SortTh {...s.th('total')} align="right" className="px-5 py-2 font-medium" title="Всего за проданное; под суммой — за штуку">
+              <SortTh {...s.th('total')} align="right" className="px-3 py-2 font-medium" sub={units === undefined ? undefined : 'без НДС'} title="Всего за проданное; под суммой — за штуку">
                 Себестоимость
               </SortTh>
+              {units !== undefined && (
+                <>
+                  <SortTh {...s.th('profit')} align="right" className="px-3 py-2 font-medium" sub="за 1 шт." testid="sort-unit-profit">
+                    Прибыль
+                  </SortTh>
+                  <SortTh {...s.th('margin')} align="right" className="px-3 py-2 font-medium" testid="sort-unit-margin">
+                    Маржа
+                  </SortTh>
+                  <SortTh {...s.th('roi')} align="right" className="py-2 pl-3 pr-5 font-medium" testid="sort-unit-roi">
+                    Рентабельность
+                  </SortTh>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
             {s.rows.map(([article, a]) => (
               <tr key={article} className="border-t border-line" data-testid="article-row">
-                <td className="px-5 py-2.5">
-                  {a.name ? <CopyText value={a.name} label="название" className="max-w-md font-medium" /> : <div className="font-medium">{article}</div>}
+                <td className="py-2.5 pl-5 pr-3">
+                  {a.name ? <CopyText value={a.name} label="название" className={`${units === undefined ? 'max-w-md' : 'max-w-[17rem]'} font-medium`} /> : <div className="font-medium">{article}</div>}
                   <CopyText value={article} label="артикул" className="text-xs text-faint" />
                 </td>
-                <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums">{a.qty} шт.</td>
-                <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums">{rub(a.revenue)}</td>
-                <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums">
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{a.qty} шт.</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{rub(a.revenue)}</td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
                   {a.has_cost ? rub(a.total_cost) : <span className="text-warn">нет</span>}
                   {a.has_cost && <Sub>{rub(a.cost)} за шт.</Sub>}
                 </td>
+                {units !== undefined && <UnitCells unit={unit(article)} busy={units === null} low={low} />}
               </tr>
             ))}
           </tbody>
@@ -77,12 +118,39 @@ function ArticlesTable({ byArticle }: { byArticle: Record<string, ArticleSales> 
   )
 }
 
+const NUM = 'whitespace-nowrap px-3 py-2.5 text-right tabular-nums'
+
+function UnitCells({ unit, busy, low }: { unit?: ReportUnits['items'][string]; busy: boolean; low: number }) {
+  if (busy)
+    return [0, 1, 2].map((i) => (
+      <td key={i} className={NUM}>
+        <Skeleton className="ml-auto h-4 w-14" />
+      </td>
+    ))
+  const { profit = null, margin = null, roi = null } = unit ?? {}
+  const tone = (v: string | null) => (v === null ? 'text-muted' : Number(v) < 0 ? 'text-bad' : '')
+  return (
+    <>
+      <td className={`${NUM} font-medium ${tone(profit)}`} data-testid="unit-profit">
+        {rub(profit)}
+      </td>
+      <td className={`${NUM} ${marginTone(margin, low)}`} data-testid="unit-margin">
+        {pctText(margin)}
+      </td>
+      <td className={`${NUM} pr-5 ${tone(roi)}`} data-testid="unit-roi">
+        {pctText(roi)}
+      </td>
+    </>
+  )
+}
+
 export default function ReportPage({ params }: { params: { id: string } }) {
   const router = useRouter()
   const [report, setReport] = useState<ReportDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string | null>(null)
+  const [units, setUnits] = useState<ReportUnits | null>(null)
 
   useEffect(() => {
     api
@@ -90,6 +158,26 @@ export default function ReportPage({ params }: { params: { id: string } }) {
       .then((r) => setReport(r.data))
       .catch((err) => setError(errorMessage(err)))
   }, [params.id])
+
+  // прибыль за 1 шт. — отдельным запросом: страница не ждёт расчёта; перечитали файл — пересчитать
+  const accrual = report?.report_type === 'accrual'
+  const parsedAt = report?.parsed_at
+  useEffect(() => {
+    if (!accrual) return
+    let alive = true
+    setUnits(null)
+    api
+      .get<ReportUnits>(`/reports/${params.id}/units`)
+      .then((r) => alive && setUnits(r.data))
+      .catch((err) => {
+        if (!alive) return
+        setUnits({ cost_basis: 'with_vat', items: {} })
+        setError(errorMessage(err, 'Не удалось посчитать прибыль по товарам'))
+      })
+    return () => {
+      alive = false
+    }
+  }, [params.id, accrual, parsedAt])
 
   async function reparse() {
     setBusy(true)
@@ -187,7 +275,7 @@ export default function ReportPage({ params }: { params: { id: string } }) {
           <PnLBreakdown report={report} />
           <MissingCostTable items={report.summary.missing_cost} />
           <Warnings items={[...report.summary.warnings, ...pnlWarnings(report)]} />
-          <ArticlesTable byArticle={report.summary.by_article} />
+          <ArticlesTable byArticle={report.summary.by_article} units={accrual ? units : undefined} />
           <ByTypeTable byType={report.summary.by_type} pct={report.pnl.by_type_pct} />
         </>
       )}
