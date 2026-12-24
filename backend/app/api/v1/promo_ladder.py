@@ -74,7 +74,8 @@ def _todo(t: lad.Todo, now: datetime, seen: dict[str, list] | None = None) -> To
                    current=t.current, old_price=t.old_price, deadline=t.deadline, best_before=t.best_before,
                    due_at=t.due_at, enter_day=t.enter_day, enter_from=t.enter_from, exit_day=t.exit_day,
                    visible=_spans(seen or {}, t.key) if t.kind == lad.JOIN else [], urgent=t.urgent, deep=t.deep,
-                   step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now), hold=t.hold)
+                   step_no=t.step_no, steps_total=t.steps_total, sendable=t.sendable, ready=t.ready(now), hold=t.hold,
+                   locked=t.locked)
 
 
 def _settings(s: lad.Settings) -> LadderSettings:

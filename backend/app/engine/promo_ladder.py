@@ -174,6 +174,7 @@ class Promo:
     whole_stock: bool = False
     boosting: bool = False  # «Эластичный» / «Максимальный бустинг» — выход только через кабинет (О8)
     since: datetime | None = None  # участвует с (когда сервис впервые увидел участие)
+    common_price: bool = False  # 9.2b: цена в акции — общая предельная цена товара; своей цены ступени быть не может
 
     @property
     def start_day(self) -> date | None:
@@ -746,10 +747,11 @@ class Todo:
     step_no: int | None = None  # подъём: шаг k из N
     steps_total: int | None = None
     hold: bool = False  # правка 17.12: поднять цену ступени, вошедшей раньше очереди, до цены идущей ступени
+    locked: bool = False  # 9.2b: акция с общей предельной ценой — лесенка её цену не отправляет
 
     @property
     def sendable(self) -> bool:
-        return self.kind in SENDABLE
+        return self.kind in SENDABLE and not self.locked
 
     def ready(self, now: datetime) -> bool:
         """Можно отправить сейчас: это действие, а у подъёма — подошёл день шага."""
@@ -966,6 +968,11 @@ def todos(
                             f"{rub(raise_target(th, s))}.",
                             price=nxt.price, current=price, old_price=nxt.old_price, due_at=due, urgent=loss,
                             step_no=done + 1, steps_total=done + len(rest)))
+
+    # 9.2b: в акциях с общей ценой дешёвая ступень снизила бы цену товара сразу во всех — такое не отправляем
+    common = {p.key for p in [*outside, *(st.promo for st in steps)] if p.common_price}
+    for t in out:
+        t.locked = t.key in common and t.kind in SENDABLE
 
     # по дню, когда делать: вход — в день своей ступени (так список идёт по лесенке), подъём — в день шага, остальное — сейчас
     far = datetime.max.replace(tzinfo=UTC)

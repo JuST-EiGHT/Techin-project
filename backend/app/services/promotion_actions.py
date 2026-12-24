@@ -27,6 +27,7 @@ from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine import limit_price as common
 from app.engine import price_calculator as calc
 from app.engine.products import positive
 from app.engine.promotions import is_boosting
@@ -43,7 +44,7 @@ from app.models.product import Product
 from app.models.promotion import Promotion, PromotionProduct
 from app.schemas.promotion import WHOLE_STOCK_WARNING
 from app.schemas.sync import utc
-from app.services import audit, price_safety, pricing
+from app.services import audit, limit_price, price_safety, pricing
 from app.services.stocks import latest_stocks
 from app.services.sync.finance import MSK
 from app.services.sync.parsing import to_id
@@ -217,6 +218,14 @@ async def join_preview(
         warnings.append(WHOLE_STOCK_WARNING)
         if b is not None:
             whole_total = {"qty": t.on_hand, "profit": _s(b.profit * t.on_hand)}
+    # 9.2b: у бустингов цена в акции — предельная цена товара, одна на все такие акции
+    if common.is_common_price(t.promo.title, t.promo.action_type) and action_price is not None and action_price > 0:
+        others = [o for o in (await limit_price.load_offers(db, user_id, [t.product.id])).get(t.product.id, [])
+                  if o.key != str(t.promo.id)]
+        warnings.append(common.entry_text(action_price, regular))
+        warnings += limit_price.warnings(others, regular, action_price)
+        if lowered := common.restriction_text(action_price, positive(snap.min_price) if snap else None):
+            warnings.append(lowered)
     after = {"participating": True, "action_price": _s(action_price), "stock": stock}
     return {
         "action": "update" if mode == UPDATE else "join", "applied": False, "can_apply": not errors,

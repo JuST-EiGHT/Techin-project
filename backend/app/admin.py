@@ -14,6 +14,7 @@
   resync EMAIL                                загрузить заново из Ozon данные всех магазинов аккаунта (90 дней)
   telegram-check [EMAIL] [--send]             почему не приходят уведомления в Telegram: настройки, связь, бот, чат
   price-check EMAIL АРТИКУЛ                   из чего сложился расчёт цены товара: данные, разбор, начисления 30 и 90 дней
+  limit-price-check EMAIL --offer АРТИКУЛ     цена товара и цены в акциях, как их отдаёт Ozon (общая предельная цена)
   cost-floor-check EMAIL                      какие цены сейчас ниже защиты «себестоимость с НДС × 2»: цена, минимальная, в акциях
 
 Действия с пользователем пишутся в audit_log (action admin.*): журнал не меняется и не удаляется.
@@ -663,11 +664,93 @@ async def cost_floor_check(db: AsyncSession, args, out, _ask) -> None:
                 + (f" и ещё {len(no_cost) - 30}" if len(no_cost) > 30 else ""))
 
 
+async def limit_price_check(db: AsyncSession, args, out, _ask) -> None:
+    """Одна ли у товара предельная цена на все бустинги (шаг 9.2b, этап 0): цена товара и товар в каждой акции — прямо
+    из Ozon, поля как есть, и сводка. Только чтение: в базу не пишет, в Ozon ничего не меняет, ключ не показывает."""
+    import json
+
+    from app.crud.credential import has_active
+    from app.engine.limit_price import is_common_price
+    from app.integrations.ozon.errors import OzonAPIError
+    from app.integrations.ozon.factory import get_ozon_client
+    from app.models.product import Product
+    from app.services import stores
+    from app.services.sync import products as products_sync
+    from app.services.sync import promotions as promotions_sync
+    from app.services.sync.parsing import to_id
+
+    money = promotions_sync.money
+    user = await _user(db, args.email)
+    names = await stores.names(db, user.id)
+    wanted = {o.strip().lower() for o in args.offer}
+    found: set[str] = set()
+    for store in await stores.stores_of(db, user, active_only=True):
+        title = f"Магазин «{names.get(store.id) or store.store_name or store.id}»"
+        products = {p.ozon_product_id: p for p in (await db.execute(select(Product).where(
+            Product.user_id == store.id, func.lower(Product.offer_id).in_(wanted)))).scalars()}
+        if not products:
+            continue
+        found |= {p.offer_id.lower() for p in products.values()}
+        if not await has_active(db, store.id):
+            out(f"{title}: нет действующего ключа Ozon — пропущен.")
+            continue
+        out(title)
+        rows: dict[int, list[tuple[dict, bool, dict]]] = {pid: [] for pid in products}
+        try:
+            async with await get_ozon_client(store.id, db) as client:
+                prices = await products_sync.fetch_prices(client, list(products))
+                for a in await promotions_sync.fetch_actions(client):
+                    action_id = to_id(a.get("id"))
+                    if not action_id:
+                        continue
+                    for path, inside in ((promotions_sync.PRODUCTS_PATH, True), (promotions_sync.CANDIDATES_PATH, False)):
+                        for item in await promotions_sync.fetch_action_products(client, path, action_id):
+                            pid = to_id(item.get("id") or item.get("product_id"))
+                            if pid in rows:
+                                rows[pid].append((a, inside, item))
+        except OzonAPIError as exc:
+            out(f"  Ozon не ответил: {exc.message}")
+            continue
+        for pid, p in products.items():
+            price = (prices.get(pid) or {}).get("price") or {}
+            now = money(price.get("price"))
+            out("")
+            out(f"  {p.offer_id}: цена товара в Ozon {now if now is not None else '—'}")
+            out(f"    цены как есть: {json.dumps(price, ensure_ascii=False)}")
+            common: list = []
+            for a, inside, item in rows[pid]:
+                shared = is_common_price(a.get("title"), a.get("action_type"))
+                limit, inner = money(item.get("max_action_price")), money(item.get("action_price"))
+                if shared:
+                    common.append((a, inside, limit, inner))
+                out(f"    «{a.get('title')}» — action_type {a.get('action_type') or '—'}, "
+                    f"{'участвует' if inside else 'может участвовать'}, "
+                    f"{'считаем с общей ценой' if shared else 'считаем со своей ценой'}")
+                out(f"      товар как есть: {json.dumps(item, ensure_ascii=False)}")
+            inner_prices = sorted({x for _, inside, _, x in common if inside and x})
+            out(f"    Итог: акций с общей ценой {len(common)}, участвует в {sum(1 for c in common if c[1])}; цены в них: "
+                + (", ".join(str(x) for x in inner_prices) or "—"))
+            if len(inner_prices) == 1:
+                out("      цена в них одна" + (" и равна цене товара" if inner_prices[0] == now
+                                               else f", но цена товара другая ({now})"))
+            elif inner_prices:
+                out("      цены в них разные — общей цены по этим данным нет")
+            for a, inside, limit, _ in common:
+                if now is None or not limit:
+                    continue
+                if inside != (now <= limit):
+                    out(f"      расходится с правилом Ozon: «{a.get('title')}» — порог {limit}, цена {now}, а товар "
+                        + ("участвует" if inside else "не участвует"))
+    if missing := wanted - found:
+        out(f"Нет в каталоге: {', '.join(sorted(missing))}")
+
+
 COMMANDS = {
     "create-user": create_user, "reset-password": reset_password, "invite": invite, "invites": invites,
     "revoke-invite": revoke_invite, "users": users, "deactivate": deactivate, "activate": activate, "unblock": unblock,
     "resync": resync, "supply-recs-check": supply_recs_check, "telegram-check": telegram_check,
     "price-check": price_check, "cost-floor-check": cost_floor_check,
+    "limit-price-check": limit_price_check,
 }
 
 
@@ -705,6 +788,9 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("offer", help="артикул товара")
     c = sub.add_parser("cost-floor-check", help="какие цены ниже защиты «себестоимость с НДС × 2» (только чтение)")
     c.add_argument("email")
+    c = sub.add_parser("limit-price-check", help="цена товара и цены в акциях, как их отдаёт Ozon (только чтение)")
+    c.add_argument("email")
+    c.add_argument("--offer", action="append", required=True, help="артикул товара (можно несколько раз)")
     c = sub.add_parser("telegram-check", help="почему не приходят уведомления в Telegram (только чтение)")
     c.add_argument("email", nargs="?", help="только этот аккаунт (иначе — все подключённые)")
     c.add_argument("--send", action="store_true", help="отправить тестовое сообщение в подключённый чат")

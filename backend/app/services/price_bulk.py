@@ -46,7 +46,7 @@ from app.models.price_change import (
     PriceChange,
 )
 from app.models.product import Product
-from app.services import audit, customer_price, price_safety, pricing
+from app.services import audit, customer_price, limit_price, price_safety, pricing
 from app.services.price_updater import (
     ACTION,
     ARCHIVED,
@@ -232,6 +232,7 @@ async def preview(
         items = [Item(p, wanted[p.id]) for p in products]
 
     checker = price_safety.PriceSafetyChecker()
+    offers = await limit_price.load_offers(db, user_id, [p.id for p in products])  # 9.2b: участие в бустингах
     now = _now()
     batch_id = uuid.uuid4()
     default = strategy.describe() if strategy else "Цены из файла" if file_items is not None else None
@@ -250,7 +251,7 @@ async def preview(
         if item.price is not None:
             result = checker.check(replace(c, new_price=item.price))
             errors += result.errors
-            warnings += result.warnings
+            warnings += result.warnings + limit_price.warnings(offers.get(item.product.id), cur, item.price)
         if item.product.is_archived:
             errors.insert(0, ARCHIVED)
         if snaps and snaps.get(item.product.id) is None:
