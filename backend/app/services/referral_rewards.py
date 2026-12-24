@@ -39,6 +39,7 @@ from app.models.referral import (
 from app.services import audit, discounts
 from app.services.ozon_reports import _download, _safe_url
 from app.services.sync.finance import today_msk
+from app.services.sync.products import latest_prices
 from app.services.user_settings import get_settings, min_profit
 
 PREVIEW, APPLIED, FAILED, UNKNOWN = "preview", "applied", "failed", "unknown"
@@ -80,7 +81,37 @@ def rule_of(row: ReferralProgram | None) -> rw.Rule:
                    Decimal(row.reward_value) if row.reward_value is not None else rw.DEFAULT_VALUE)
 
 
+async def on_sale(db: AsyncSession, store_id: uuid.UUID) -> list[Product]:
+    return [p for p in (await db.scalars(select(Product).where(
+        Product.user_id == store_id, Product.is_archived.is_(False)))).all() if p.ozon_product_id]
+
+
+async def percent_for(db: AsyncSession, store_id: uuid.UUID, amount: Decimal) -> rw.RubPercent:
+    """Желаемая скидка в ₽ → процент по ценам товаров в продаже."""
+    snaps = await latest_prices(db, [p.id for p in await on_sale(db, store_id)])
+    try:
+        return rw.percent_for(amount, [Decimal(s.price) for s in snaps.values() if s.price])
+    except rw.RewardError as exc:
+        raise RewardError(str(exc)) from exc
+
+
+async def effective_rule(db: AsyncSession, row: ReferralProgram | None) -> tuple[rw.Rule, rw.RubPercent | None]:
+    """Действующее правило — всегда в процентах, если его можно посчитать. Сохранённое раньше в рублях не переписываем:
+    процент подбирается по ценам, пока продавец не сохранит правило заново."""
+    rule = rule_of(row)
+    if row is None or rule.type == rw.PERCENT:
+        return rule, None
+    try:
+        r = await percent_for(db, row.user_id, rule.value)
+    except RewardError:
+        return rule, None  # цен нет — показываем как сохранено
+    return rw.Rule(rule.every, rw.PERCENT, r.percent), r
+
+
 async def save_rule(db: AsyncSession, store_id: uuid.UUID, every: int, type_: str, value: Decimal) -> rw.Rule:
+    """Рубли — сразу в процент: в сообщении другу обещаем ровно то, что будет в промокоде."""
+    if type_ == rw.CURRENCY:
+        type_, value = rw.PERCENT, (await percent_for(db, store_id, value)).percent
     rule = rw.check_rule(every, type_, value)
     row = await db.get(ReferralProgram, store_id)
     if row is None:
@@ -100,15 +131,16 @@ async def preview(db: AsyncSession, store_id: uuid.UUID, *, discount_type: str, 
                   date_start: date | None, date_end: date | None, count_codes: int, budget: int | None,
                   title: str | None) -> ReferralAction:
     """Какие товары войдут в акцию: каждый — калькулятором цены 4.2 при цене со скидкой, прибыль не ниже минимальной."""
+    if discount_type == rw.CURRENCY:
+        discount_value = (await percent_for(db, store_id, discount_value)).percent
     today = today_msk()
     d0, d1 = rw.default_dates(today)
     start, end = date_start or d0, date_end or d1
     try:
-        rw.check_action(discount_type, discount_value, start, end, count_codes, today)
+        rw.check_action(discount_value, start, end, count_codes, today)
     except rw.RewardError as exc:
         raise RewardError(str(exc)) from exc
-    products = [p for p in (await db.scalars(select(Product).where(
-        Product.user_id == store_id, Product.is_archived.is_(False)))).all() if p.ozon_product_id]
+    products = await on_sale(db, store_id)
     if not products:
         raise RewardError("В каталоге нет товаров в продаже — обновите товары из Ozon")
     ctx = await discounts.load_context(db, store_id, {p.id for p in products})
@@ -117,7 +149,7 @@ async def preview(db: AsyncSession, store_id: uuid.UUID, *, discount_type: str, 
     for p in sorted(products, key=lambda x: x.offer_id):
         base = discounts.calculate(ctx, p, None)
         price = base.price
-        new_price = rw.discounted(price, discount_type, discount_value) if price else None
+        new_price = rw.discounted(price, discount_value) if price else None
         c = discounts.calculate(ctx, p, new_price) if new_price else base
         check = rw.check_product(price, c.unit_profit, c.missing, floor)
         item = {"product_id": str(p.id), "ozon_product_id": p.ozon_product_id, "offer_id": p.offer_id, "name": p.name,
@@ -135,8 +167,8 @@ async def preview(db: AsyncSession, store_id: uuid.UUID, *, discount_type: str, 
     prices = [Decimal(x["price"]) for x in ok]
     a = ReferralAction(
         user_id=store_id, status=PREVIEW, title=(title or "").strip()[:256] or f"Промокоды за друзей {today:%d.%m.%Y}",
-        discount_type=discount_type, discount_value=discount_value, date_start=start, date_end=end,
-        count_codes=count_codes, budget=budget or rw.default_budget(discount_type, discount_value, prices, count_codes),
+        discount_type=rw.PERCENT, discount_value=discount_value, date_start=start, date_end=end,
+        count_codes=count_codes, budget=budget or rw.default_budget(discount_value, prices, count_codes),
         products=ok, blocked=blocked or None, created_at=_now(),
     )
     db.add(a)
@@ -149,23 +181,15 @@ def create_body(a: ReferralAction) -> dict:
     def at(d: date, end: bool) -> str:  # дни акции — по Москве, весь день окончания включительно
         return f"{d.isoformat()}T{'23:59:59' if end else '00:00:00'}+03:00"
     return {
-        "title": a.title, "discount_type": rw.OZON_TYPE[a.discount_type], "discount_value": float(a.discount_value),
+        "title": a.title, "discount_type": rw.OZON_PERCENT, "discount_value": float(a.discount_value),
         "date_start": at(a.date_start, False), "date_end": at(a.date_end, True), "budget": int(a.budget),
         "voucher_parameters": {"count_codes": a.count_codes, "is_private": True, "type": "ONE"},
     }
 
 
 def products_body(action_id: int, a: ReferralAction, items: list[dict]) -> dict:
-    """Товары акции: процент — `discount_percent`, рубли — `action_price` (цена со скидкой)."""
-    out = []
-    for x in items:
-        entry: dict = {"product_id": int(x["ozon_product_id"])}
-        if a.discount_type == rw.PERCENT:
-            entry["discount_percent"] = float(a.discount_value)
-        else:
-            entry["action_price"] = float(Decimal(x["discounted"]))
-        out.append(entry)
-    return {"action_id": action_id, "products": out}
+    return {"action_id": action_id, "products": [
+        {"product_id": int(x["ozon_product_id"]), "discount_percent": float(a.discount_value)} for x in items]}
 
 
 # ---------- создание в Ozon ----------
@@ -199,6 +223,8 @@ async def apply(db: AsyncSession, store_id: uuid.UUID, preview_id: uuid.UUID, *,
         raise RewardError("Предпросмотр не найден — рассчитайте заново", 404)
     if _utc(p.created_at) + PREVIEW_TTL < _now():
         raise RewardError("Предпросмотр устарел — рассчитайте заново: цены и себестоимость могли измениться", 410)
+    if p.discount_type != rw.PERCENT:  # рассчитан до обновления сервиса
+        raise RewardError("Ozon больше не принимает скидку в рублях — рассчитайте заново: сервис подберёт процент", 410)
     if not confirmed:
         raise RewardError("Подтвердите: акция создаётся в кабинете Ozon, скидку по промокодам оплачиваете вы")
     a = ReferralAction(

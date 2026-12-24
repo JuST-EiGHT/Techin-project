@@ -4,7 +4,9 @@
 обновляются сразу. Шаг 11.7: тем, кто оставил отзыв, — личная ссылка с UTM-метками и кодом
 участника; продавец отправляет её сам и отмечает «Отправлено». Покупки друзей — 11.8, награды промокодами — 11.9."""
 import uuid
+from dataclasses import asdict
 from datetime import date
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -36,6 +38,7 @@ from app.schemas.referral import (
     RemindersUpdate,
     RewardRule,
     RewardSentIn,
+    RubPercentOut,
     RuleUpdate,
     SentIn,
 )
@@ -256,15 +259,28 @@ def _reward_bad(exc: referral_rewards.RewardError) -> HTTPException:
     return HTTPException(exc.status, str(exc))
 
 
+@router.get("/reward-percent", response_model=RubPercentOut)
+async def reward_percent(amount: Decimal = Query(..., gt=0, le=1_000_000, decimal_places=2),
+                         user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """Какой процент примерно равен скидке в ₽ — по ценам товаров в продаже."""
+    try:
+        r = await referral_rewards.percent_for(db, user.id, amount)
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
+    return RubPercentOut(**asdict(r))
+
+
 @router.put("/reward-rule", response_model=RewardRule)
 async def put_rule(data: RuleUpdate, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
-    """Промокод — за каждые N выкупленных покупок друзей; скидка в % или ₽."""
+    """Промокод — за каждые N выкупленных покупок друзей; скидка в %, рубли пересчитываются в процент."""
     from app.engine.referral_rewards import RewardError as RuleError
 
     try:
         r = await referral_rewards.save_rule(db, user.id, data.every, data.type, data.value)
     except RuleError as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    except referral_rewards.RewardError as exc:
+        raise _reward_bad(exc) from exc
     return RewardRule(every=r.every, type=r.type, value=r.value, defaults=False)
 
 
