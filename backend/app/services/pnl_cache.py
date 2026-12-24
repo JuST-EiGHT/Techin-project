@@ -16,6 +16,7 @@ from app.core.config import settings
 
 log = logging.getLogger(__name__)
 TTL = 300
+DAY_TTL = 26 * 3600  # итоги «на сутки» (daily): ключ с датой, запас на смену дня
 _RETRY_AFTER = 60  # Redis недоступен — следующую попытку подключения не раньше чем через минуту
 
 
@@ -113,6 +114,28 @@ class PnLCache:
             return hit[2]
         value = await factory()
         self._objects[(user_id, kind)] = (time.monotonic() + ttl, version, value)
+        return value
+
+    async def daily(self, user_id: uuid.UUID, kind: str, day, factory) -> dict:
+        """Медленно меняющийся итог магазина (доли выкупа и возвратов за год) — на сутки: ключ — день, синхронизации его
+        не сбрасывают (за год доля от одной новой продажи почти не меняется, а пересчёт года после каждой
+        синхронизации нагружал бы сервер — правка 18.12.2026). factory — корутина, результат — dict для JSON."""
+        key = f"pnl:day:{user_id}:{kind}:{day}"
+        r = await self._redis()
+        if r is not None:
+            raw = await r.get(key)
+            if raw:
+                return json.loads(raw)
+        else:
+            hit = self._memory.get(key)
+            if hit is not None and hit[0] > time.monotonic():
+                return json.loads(hit[1])
+        value = await factory()
+        raw = json.dumps(value, default=str)
+        if r is not None:
+            await r.set(key, raw, ex=DAY_TTL)
+        else:
+            self._memory[key] = (time.monotonic() + DAY_TTL, raw)
         return value
 
     def clear_memory(self) -> None:

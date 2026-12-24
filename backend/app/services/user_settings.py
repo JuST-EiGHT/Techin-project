@@ -48,6 +48,16 @@ def price_all(s: UserSettings) -> dict[str, Decimal | None]:
             "extra_pct": d(s.price_extra_pct)}
 
 
+DEFAULT_STORAGE_CAP_DAYS = 30
+
+
+def storage_cap_days(s: UserSettings) -> int:
+    """Потолок хранения в расчёте цены (решение владельца 17.12.2026): на одну продажу — не больше хранения товара за
+    столько дней; не задан — 30. Товар, который продаётся реже, не тянет на цену месяцы хранения: это вопрос остатка и
+    вывоза, а не цены."""
+    return DEFAULT_STORAGE_CAP_DAYS if s.price_storage_cap_days is None else s.price_storage_cap_days
+
+
 def stock_thresholds(s: UserSettings) -> Thresholds:
     """Пороги статуса остатка (шаг 5.1); не заданы — 7 / 14 / 60 дней."""
     d = DEFAULT_THRESHOLDS

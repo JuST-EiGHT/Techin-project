@@ -52,12 +52,14 @@ class Runner:
     with_vat: bool
     default_vat: Decimal
     storage_shares: engine.StorageShares | None = None  # доли хранения по отчёту Ozon о размещении (4.2a)
+    order_prices: engine.OrderPrices | None = None  # полная цена продавца из заказов — для долей рекламы (24.12.2026)
 
     def __call__(self, lines: list[pnl_data.Line]) -> engine.ProductPnL:
         return engine.compute(
             [engine.LineIn(ln.day, ln.type_name, ln.amount, ln.quantity, ln.offer_id, ln.sku, ln.name, ln.posting_number)
              for ln in lines],
             self.posting_offers, self.cost_of, self.with_vat, self.default_vat, self.storage_shares,
+            self.order_prices,
         )
 
 
@@ -102,6 +104,7 @@ async def compute(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest, report:
     )
     lines = await pnl_data.load_lines(db, user_id, cov)
     run = await runner(db, user_id, req, lines)
+    run.order_prices = await pnl_data.order_prices(db, user_id, lines)
     with_vat, default_vat = run.with_vat, run.default_vat
     result = run(lines)
     await _fill_names(db, user_id, result.rows)
@@ -143,6 +146,7 @@ async def compute(db: AsyncSession, user_id: uuid.UUID, req: PnLRequest, report:
         "removal_logistics": _s(sum((r.removal_logistics for r in result.rows), Decimal(0))),
         "total": _s(sum((r.total for r in result.rows), Decimal(0))),
         "sales": _s(sum((r.sales for r in result.rows), Decimal(0))),
+        "full_sales": _s(sum((r.full_sales for r in result.rows), Decimal(0))),
         "not_bought": sum(r.not_bought for r in result.rows),
         "returned_qty": sum(r.returned_qty for r in result.rows),
         "cost": _s(sum((r.cost for r in with_cost), Decimal(0))),
@@ -209,7 +213,8 @@ def _row(r: engine.ProductRow) -> dict:
     return {
         "offer_id": r.offer_id, "name": r.name, "sku": r.sku, "qty": r.qty, "returned_qty": r.returned_qty,
         "not_bought": r.not_bought, "buyout_pct": str(r.buyout_pct) if r.buyout_pct is not None else None,
-        "revenue": _s(r.revenue), "sales": _s(r.sales), "avg_price": _s(r.avg_price), "commission": _s(r.commission),
+        "revenue": _s(r.revenue), "sales": _s(r.sales), "full_sales": _s(r.full_sales),
+        "avg_price": _s(r.avg_price), "commission": _s(r.commission),
         "logistics": _s(r.logistics), "returns": _s(r.returns), "ads": _s(r.ads), "storage": _s(r.storage),
         "storage_by_report": _s(r.storage_by_report),
         "other": _s(r.other), "removal": _s(r.removal), "removal_logistics": _s(r.removal_logistics),

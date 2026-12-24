@@ -54,6 +54,8 @@ class UserSettings(Base):
     price_ad_all_pct: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
     price_storage_rub: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     price_other_rub: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # потолок хранения в расчёте цены (правка 17.12.2026): на одну продажу — не больше хранения за столько дней; пусто — 30
+    price_storage_cap_days: Mapped[int | None] = mapped_column(Integer)
     # пороги статуса остатка, дней запаса (шаг 5.1); пусто — 7 / 14 / 60 (engine/stocks.Thresholds)
     stock_critical_days: Mapped[int | None] = mapped_column(Integer)
     stock_low_days: Mapped[int | None] = mapped_column(Integer)

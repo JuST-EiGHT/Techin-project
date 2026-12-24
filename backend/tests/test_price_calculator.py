@@ -129,3 +129,34 @@ def test_no_price_and_default_tax():
     r = calculate(params())
     assert r.current is None and r.promo is None and r.profitable is None
     assert UnitTax().title == "Налог не задан"
+
+
+def test_writeoff_of_returned_goods():
+    """Списание возвращённого товара (решение владельца 18.12.2026): 5 % проданного возвращают после покупки и продать
+    снова нельзя — на продажу ложится 5 % себестоимости с НДС поставщика; цена без убытка при этом — ровно 0."""
+    p = params(writeoff_share=D("0.05"))
+    c = breakdown(p, D("600"))
+    # 164 × 1,22 = 200,08; × 5 % = 10,00 — на 10 ₽ меньше остаётся, чем без списания
+    assert (c.cost, c.writeoff) == (D("200.08"), D("10.00"))
+    assert breakdown(params(), D("600")).profit - c.profit == D("10.00")
+    r = calculate(p, D("600"))
+    assert breakdown(p, r.min_price).profit in (D("0.00"), D("0.01"))
+    # НДС с вычетом: НДС поставщика и за списанный товар — к вычету, без убытка — тоже ровно 0
+    g = params(Profile("osn", "ooo", vat_mode="general", vat_rate_pct=D(22)), writeoff_share=D("0.05"))
+    assert breakdown(g, calculate(g, D("600")).min_price).profit in (D("0.00"), D("0.01"))
+    assert calculate(g, D("600")).min_price > calculate(params(Profile("osn", "ooo", vat_mode="general",
+                                                                       vat_rate_pct=D(22))), D("600")).min_price
+
+
+def test_returned_per_sale():
+    """Доля возвратов после покупки на продажу: от 20 отправок — своя (вернули ÷ продали), меньше — с учётом магазина,
+    как выкуп; невыкупы в неё не входят (они возвращаются целыми)."""
+    from app.engine.price_calculator import Trips, per_sale
+
+    shop = Trips(sold=100, not_bought=5, returned=5, forward=D(8000), back=D(500))  # магазин: 5 % возвратов
+    own = per_sale(Trips(40, 2, 4, D(3200), D(300)), shop)
+    assert own.returned_per_sale == D(4) / D(40) and not own.smoothed  # 10 %, свой факт
+    few = per_sale(Trips(2, 0, 1, D(160), D(60)), shop)  # 1 возврат из 2 продаж — не 50 %
+    assert few.smoothed and few.returned_per_sale < D("0.1") and few.shop_returned == D("0.05")
+    none = per_sale(Trips(5, 3, 0, D(400), D(150)), shop)  # невыкупы есть, возвратов после покупки нет
+    assert none.own_returned == 0 and none.returned_per_sale < D("0.05")

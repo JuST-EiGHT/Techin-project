@@ -312,3 +312,34 @@ async def test_removal_not_in_price_logistics(client, tokens, sessions):
                          headers=auth(tokens))
     item = next(i for i in r.json()["items"] if i["offer_id"] == "ART-A")
     assert (D(item["logistics"]), D(item["other"])) == (D("-330"), D("-180"))  # P&L — как удержал Ozon
+
+
+def test_storage_cap_per_sale():
+    """Потолок хранения (решение владельца 17.12.2026): на одну продажу — не больше хранения за N дней. Эталоны — товары
+    владельца из `admin.sh price-check`: 6001-2Z — одна продажа за 90 дней, хранение 186,19 ₽ → 186,19 ÷ 90 × 30 = 62,06;
+    6204-2RS — 16 продаж, 245,82 ₽ → 15,36 ₽, потолок (81,94) не мешает; отчёта о хранении нет — нет данных, не 0."""
+    from types import SimpleNamespace
+
+    from app.services.price_explain import _storage
+    from app.services.pricing import storage_per_sale
+
+    assert storage_per_sale(D("186.19"), 1, 90, 30) == (D("62.06"), True)
+    assert storage_per_sale(D("186.19"), 1, 90, None) == (D("186.19"), False)  # без потолка — как раньше
+    assert storage_per_sale(D("245.82"), 16, 90, 30) == (D("15.36"), False)
+    assert storage_per_sale(D("60"), 1, 30, 30) == (D("60.00"), False)  # продаётся раз в 30 дней — ровно факт
+    assert storage_per_sale(None, 1, 90, 30) == (None, False)
+
+    facts = SimpleNamespace(days=90, qty=1, storage_total=D("186.19"), storage_cap_days=30)
+    inputs = SimpleNamespace(sources={"storage": "по отчёту Ozon о размещении за 90 дн."}, facts=facts)
+    text = _storage(SimpleNamespace(), inputs, D("62.06"))
+    assert "не больше хранения за 30 дн." in text and "186,19 ₽ ÷ 90 × 30 = 62,06 ₽" in text
+
+
+async def test_storage_cap_setting(client, tokens):
+    """Настройка «Хранение на одну продажу — не больше, чем за N дней»: по умолчанию 30, 1–365."""
+    r = await client.get("/api/v1/settings", headers=auth(tokens))
+    assert r.json()["price_storage_cap_days"] == 30
+    r = await client.patch("/api/v1/settings", json={"price_storage_cap_days": 45}, headers=auth(tokens))
+    assert r.status_code == 200 and r.json()["price_storage_cap_days"] == 45
+    r = await client.patch("/api/v1/settings", json={"price_storage_cap_days": 0}, headers=auth(tokens))
+    assert r.status_code == 400

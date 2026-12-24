@@ -97,10 +97,11 @@ async def main() -> None:
                 orders.append((day - timedelta(days=random.randint(1, 5)), p, post, price, "delivered"))
                 if random.random() < 0.03:  # покупку вернули через несколько дней
                     back = min(day + timedelta(days=random.randint(2, 8)), today - timedelta(days=1))
-                    k += 1
-                    db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku,
-                                   type_name="Возврат выручки", accrual_date=back, amount=-price, quantity=-1, source="api",
-                                   sync_scope=f"ret:{post}", line_no=k))
+                    for kind, amount, qty in (("Возврат выручки", -price, -1), ("Обратная логистика", Decimal(-50), 1)):
+                        k += 1
+                        db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku,
+                                       type_name=kind, accrual_date=back, amount=amount, quantity=qty, source="api",
+                                       sync_scope=f"ret:{post}", line_no=k))
             k += 1
             db.add(Accrual(user_id=user.id, type_name="Размещение товаров на складах", accrual_date=day, amount=Decimal(-40),
                            source="api", sync_scope=f"day:{day}", line_no=k))
