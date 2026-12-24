@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import price_calculator as calc
 from app.engine import promo_ladder as lad
+from app.engine.limit_price import is_common_price
 from app.engine.products import positive
 from app.engine.promotions import is_boosting
 from app.integrations.ozon.client import OzonClient
@@ -162,6 +163,7 @@ def to_promo(promo: Promotion, row: PromotionProduct) -> lad.Promo:
         freeze=utc(promo.freeze_date), max_price=positive(row.max_action_price), participating=row.is_active,
         current_price=positive(row.action_price) if row.is_active else None, whole_stock=promo.whole_stock,
         boosting=is_boosting(promo.title, promo.action_type),
+        common_price=is_common_price(promo.title, promo.action_type),
         since=utc(row.first_seen_at) if row.is_active else None,
         manual=row.is_active and not row.added_automatically,
     )
@@ -512,6 +514,10 @@ def early_warning(plan: Plan, todo: lad.Todo, now: datetime) -> str:
 
 
 # ── отправка ──
+COMMON_PRICE = ("Не отправляем: в «Эластичном» и «Максимальном бустинге» у товара одна предельная цена на все акции — эта "
+                "ступень изменила бы её везде. Меняйте цену товара в «Ценах».")
+
+
 @dataclass(frozen=True)
 class Item:
     product_id: uuid.UUID
@@ -642,6 +648,8 @@ async def _preview_one(db: AsyncSession, client: OzonClient, user_id: uuid.UUID,
         row.status, row.errors, row.warnings = BLOCKED, [*errors, *texts], warnings or None
         return row
 
+    if todo is not None and todo.locked:
+        return block(COMMON_PRICE)
     if todo is None or not todo.sendable:
         return block("Этого действия сейчас нет в «Что сделать» — обновите страницу: данные могли измениться.")
     if todo.due_at is not None and todo.due_at > now:
@@ -822,6 +830,8 @@ async def _send(db: AsyncSession, user_id: uuid.UUID, r: PromoLadderAction, requ
     """Сверить Ozon с предпросмотром и отправить действие путём 4.3 или 6.2. (итог, текст)"""
     product = await db.get(Product, r.product_id)
     promo = await db.get(Promotion, r.promotion_id) if r.promotion_id else None
+    if promo is not None and is_common_price(promo.title, promo.action_type):
+        return REJECTED, COMMON_PRICE  # предпросмотр сделан до 9.2b
     ctx = await load(db, user_id, [product.id])
     data = ctx.products[product.id]
     try:
