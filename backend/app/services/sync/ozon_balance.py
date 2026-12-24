@@ -1,10 +1,14 @@
-"""Баланс у Ozon по дням (шаг 3.6): `POST /v1/finance/balance` (бета, «Финансы → Баланс»), период ≤ 30 дней.
+"""Баланс у Ozon по дням (шаг 3.6): `POST /v1/finance/balance` («Финансы → Баланс»), период ≤ 30 дней.
 
 Дат выплат в ответе нет, поэтому запрос — на один день: выплаты за день = выплата этого дня (предположение,
-проверить на реальном ключе — docs/OZON_API.md). Дни — как у начислений: без периода — вчера, сегодня и
-незагруженные за 90 дней; с периодом — он заново. Снимок пишется, только если цифры дня изменились.
-Сверка: сумма дневных выплат за закончившийся полумесяц = выплаты `/v1/finance/cash-flow-statement/list`;
-расхождение — в статистику запуска (предупреждение на странице), сбой сверки синхронизацию не роняет.
+проверить на реальном ключе — docs/OZON_API.md). Дни — как у начислений: без периода — вчера, сегодня,
+незагруженные за 90 дней и дни, между которыми остаток не сошёлся (Ozon пересчитал день задним числом); с периодом —
+он заново. Снимок пишется, только если цифры дня изменились.
+
+Сверка (24.12.2026, вместо `/v1/finance/cash-flow-statement/list` — Ozon отключает его 3 февраля): выплаты за
+закончившийся полумесяц одним запросом баланса = сумма по дням. Каждая загрузка проверяет все полумесяцы за 90 дней:
+расхождение видно, пока не сойдётся, сбой повторится сам и синхронизацию не роняет. Обе вещи — в статистике запуска,
+страница выплат показывает их предупреждением.
 """
 import logging
 import uuid
@@ -16,12 +20,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.settlement import balance_gaps
 from app.integrations.ozon.client import OzonClient
 from app.integrations.ozon.errors import OzonAPIError
 from app.models.ozon_balance import OzonBalanceDay
 from app.services.sync.finance import BACKFILL_DAYS, OZON_MIN_DATE, today_msk
 
 log = logging.getLogger(__name__)
+GAPS_RELOAD = 5  # последних несошедшихся стыков дней перезагружаем за раз
 FIELDS = ("opening", "accrued", "payments", "closing", "sales", "returns", "services")
 
 
@@ -76,13 +82,14 @@ async def latest_day(db: AsyncSession, user_id: uuid.UUID, day: date) -> OzonBal
     return res.scalar_one_or_none()
 
 
-async def loaded_days(db: AsyncSession, user_id: uuid.UUID, date_from: date, date_to: date) -> set[date]:
+async def latest_days(db: AsyncSession, user_id: uuid.UUID, date_from: date, date_to: date) -> dict[date, OzonBalanceDay]:
+    """Последний снимок каждого загруженного дня."""
     res = await db.execute(
-        select(OzonBalanceDay.day).where(
+        select(OzonBalanceDay).where(
             OzonBalanceDay.user_id == user_id, OzonBalanceDay.day >= date_from, OzonBalanceDay.day <= date_to
-        ).distinct()
+        ).order_by(OzonBalanceDay.day, OzonBalanceDay.synced_at)
     )
-    return set(res.scalars())
+    return {row.day: row for row in res.scalars()}  # позже записанный перекрывает
 
 
 async def days_to_sync(db: AsyncSession, user_id: uuid.UUID, date_from: date | None, date_to: date | None) -> list[date]:
@@ -90,8 +97,10 @@ async def days_to_sync(db: AsyncSession, user_id: uuid.UUID, date_from: date | N
         return [date_from + timedelta(days=i) for i in range((date_to - date_from).days + 1)]
     today = today_msk()
     start = max(today - timedelta(days=BACKFILL_DAYS - 1), OZON_MIN_DATE)
-    have = await loaded_days(db, user_id, start, today)
+    have = await latest_days(db, user_id, start, today)
     days = {today - timedelta(days=1), today}
+    for gap in balance_gaps({d: (r.opening, r.closing) for d, r in have.items()})[-GAPS_RELOAD:]:
+        days.update((gap.day - timedelta(days=1), gap.day))
     days.update(start + timedelta(days=i) for i in range((today - start).days + 1) if start + timedelta(days=i) not in have)
     return sorted(days)
 
@@ -111,25 +120,21 @@ def _halves(days: list[date], today: date) -> list[tuple[date, date]]:
 
 
 async def _reconcile(db: AsyncSession, user_id: uuid.UUID, client: OzonClient, days: list[date], stats: BalanceSyncStats) -> None:
-    for start, end in _halves(days, today_msk()):
-        have = await loaded_days(db, user_id, start, end)
+    """Выплаты полумесяца одним запросом против суммы по дням — все закончившиеся за 90 дней и затронутые загрузкой."""
+    today = today_msk()
+    window = [today - timedelta(days=i) for i in range(BACKFILL_DAYS)]
+    for start, end in _halves([*days, *window], today):
+        have = await latest_days(db, user_id, start, end)
         if len(have) < (end - start).days + 1:
             continue  # полумесяц загружен не целиком — сравнивать не с чем
-        resp = await client.request("POST", "/v1/finance/cash-flow-statement/list", {
-            "date": {"from": f"{start.isoformat()}T00:00:00.000Z", "to": f"{end.isoformat()}T23:59:59.000Z"},
-            "with_details": True, "page": 1, "page_size": 1,
-        })
-        payments = ((resp.get("result") or {}).get("details") or {}).get("payments")
-        if payments is None:
-            continue  # Ozon не отдал детали — сверять не с чем
-        ozon = sum((abs(_money(p.get("payment")) or Decimal(0)) for p in payments), Decimal("0.00"))
-        ours = Decimal("0.00")
-        for d in sorted(have):
-            row = await latest_day(db, user_id, d)
-            ours += abs(row.payments) if row else 0
+        resp = await client.request("POST", "/v1/finance/balance", {"date_from": start.isoformat(), "date_to": end.isoformat()})
+        if not resp.get("total"):
+            continue  # Ozon не отдал итогов за период — сверять не с чем, это не 0
+        ozon = parse_balance(resp)["payments"]
+        ours = sum((row.payments for row in have.values()), Decimal("0.00"))
         stats.checked_halves += 1
         if abs(ozon - ours) > 1:
-            stats.mismatches.append({"period": f"{start:%d.%m.%Y}–{end:%d.%m.%Y}", "ozon": str(ozon), "ours": str(ours)})
+            stats.mismatches.append({"period": f"{start:%d.%m.%Y}–{end:%d.%m.%Y}", "ozon": str(abs(ozon)), "ours": str(abs(ours))})
 
 
 async def sync_balance(

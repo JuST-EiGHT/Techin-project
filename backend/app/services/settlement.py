@@ -150,7 +150,9 @@ async def settlement(db: AsyncSession, user_id: uuid.UUID, date_from: date, date
     mismatches = [m for m in ((run.stats or {}).get("mismatches", []) if run else [])
                   if date_from <= eng._period_end(m["period"]) <= date_to + timedelta(days=15)]
     th = anomaly_thresholds(await get_settings(db, user_id))
-    found = eng.issues(rows, overdue, Decimal(th.payout_diff), reliable(s), mismatches)
+    gaps = [g for g in eng.balance_gaps({d: (r.opening, r.closing) for d, r in days.items()})
+            if date_from <= g.day < st.today]  # сегодняшний день ещё не закрыт — не сверяем
+    found = eng.issues(rows, overdue, Decimal(th.payout_diff), reliable(s), mismatches, gaps)
 
     docs = (await db.execute(select(OzonDocument).where(
         OzonDocument.user_id == user_id, OzonDocument.doc_type == "mutual_settlement", OzonDocument.status == "ready",

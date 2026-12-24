@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import payouts as engine
+from app.engine.tax import rub
 from app.models.ozon_balance import MODES, OzonBalanceDay, OzonPayoutSettings
 from app.services.sync.finance import today_msk
 from app.services.sync.runner import latest_run
@@ -157,11 +158,14 @@ async def payouts(db: AsyncSession, user_id: uuid.UUID, horizon_weeks: int = 8) 
 
     warnings = []
     run = await latest_run(db, user_id, "balance", status="success")
-    for m in (run.stats or {}).get("mismatches", []) if run else []:
+    check = (run.stats or {}) if run else {}
+    for m in check.get("mismatches", []):
         warnings.append(
-            f"Выплаты за {m['period']}: по дням {m['ours']} ₽, в финансовом отчёте Ozon {m['ozon']} ₽ — "
+            f"Выплаты за {m['period']}: по дням {rub(Decimal(m['ours']))}, а за весь период Ozon показывает {rub(Decimal(m['ozon']))} — "
             "сверьте с кабинетом Ozon («Финансы → Баланс»)."
         )
+    if check.get("reconcile_error"):
+        warnings.append(f"Сверить выплаты с Ozon не удалось: {check['reconcile_error']}. Повторим при следующем обновлении баланса.")
     for d in late:
         warnings.append(f"По графику ожидалась выплата {d:%d.%m.%Y}, но Ozon её не провёл — проверьте баланс в кабинете Ozon.")
     if schedule.source == "standard" and (row is None or row.mode == "auto"):
