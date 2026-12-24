@@ -2,7 +2,7 @@
 import Link from 'next/link'
 
 import { CostTemplateButton } from '@/components/CostTemplateButton'
-import { Badge, Panel, Stat, StatGrid, Sub } from '@/components/ui'
+import { Badge, HelpTip, Panel, Stat, StatGrid, Sub } from '@/components/ui'
 import { MARGIN, PROFIT } from '@/lib/profit-terms'
 import { CopyText } from '@/components/copy'
 import { useCostLabel } from '@/lib/settings'
@@ -126,6 +126,25 @@ export const isRevenueType = (name: string) => ['выручка', 'сумма р
 
 export const pctText = (v: string | null) =>
   v === null ? '—' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−')} %`
+
+/** Процент от выручки, со знаком суммы — одинаково в P&L отчёта и P&L за период; выручки нет — null («—»). */
+const ofRevenue = (value: string, revenue: string | null) =>
+  revenue === null || Number(revenue) <= 0 ? null : String((Number(value) / Number(revenue)) * 100)
+
+/** Расход: процент — с минусом, как и сумма. */
+const minus = (pct: string | null) => (pct === null ? null : String(-Number(pct)))
+
+/** «?» у статьи начислений: какую долю она занимает среди всех доходов или всех удержаний Ozon. */
+function GroupShare({ name, value, pct }: { name: string; value: string; pct: Record<string, string> }) {
+  if (Number(value) === 0 || pct[name] === undefined) return null
+  return (
+    <span className="ml-1.5 inline-block align-middle font-normal">
+      <HelpTip label={`Доля статьи «${name}»`} testid="group-share">
+        {pctText(pct[name])} всех {Number(value) > 0 ? 'доходов' : 'удержаний Ozon'}
+      </HelpTip>
+    </span>
+  )
+}
 
 /** Пять главных цифр P&L: откуда они взяты — подсказки под суммами. */
 export type FiguresData = {
@@ -410,37 +429,38 @@ export function Warnings({ items }: { items: string[] }) {
   )
 }
 
-/** Начисления по типам; pct — доля в своей группе (доходы и расходы — каждая 100 %). */
-export function ByTypeTable({ byType, pct }: { byType: Record<string, string>; pct?: Record<string, string> }) {
+/** Начисления по типам: процент — от выручки, доля среди доходов или удержаний (share) — в «?». */
+export function ByTypeTable({ byType, revenue, share }: { byType: Record<string, string>; revenue: string | null; share: Record<string, string> }) {
   const rows = Object.entries(byType)
   const income = rows.filter(([, v]) => Number(v) >= 0).sort((a, b) => Number(b[1]) - Number(a[1]))
   const expense = rows.filter(([, v]) => Number(v) < 0).sort((a, b) => Number(a[1]) - Number(b[1]))
   // по умолчанию — доходы, потом расходы, крупные первыми; в заголовке — сортировка по любой колонке
-  const s = useSort([...income, ...expense], { name: ([n]) => n, value: ([, v]) => num(v), pct: ([n]) => num(pct?.[n]) })
+  const s = useSort([...income, ...expense], { name: ([n]) => n, value: ([, v]) => num(v), pct: ([, v]) => num(ofRevenue(v, revenue)) })
   return (
-    <Panel flush title="Начисления по типам">
+    <Panel flush title="Начисления по типам" className="overflow-visible" testid="by-type">
       <table className="w-full text-sm">
         <thead className="bg-soft/60 text-left text-xs font-medium text-muted">
           <tr>
-            <SortTh {...s.th('name')} kind="text" className="px-5 py-2 font-medium">
+            <SortTh {...s.th('name')} kind="text" className="py-2 pl-5 pr-2 font-medium sm:pr-5">
               Начисление
             </SortTh>
-            <SortTh {...s.th('value')} align="right" className="px-5 py-2 font-medium">
+            <SortTh {...s.th('value')} align="right" className="px-2 py-2 font-medium sm:px-5">
               ₽
             </SortTh>
-            {pct && (
-              <SortTh {...s.th('pct')} align="right" className="w-20 px-5 py-2 font-medium" title="Доля в своей группе: доходы и расходы — каждая 100 %">
-                Доля
-              </SortTh>
-            )}
+            <SortTh {...s.th('pct')} align="right" sub="от выручки" testid="sort-type-pct" className="py-2 pl-2 pr-5 font-medium sm:pl-5">
+              %
+            </SortTh>
           </tr>
         </thead>
         <tbody>
           {s.rows.map(([name, value]) => (
             <tr key={name} className="border-t border-line">
-              <td className="px-5 py-2">{name}</td>
-              <td className={`whitespace-nowrap px-5 py-2 text-right tabular-nums ${Number(value) < 0 ? 'text-bad' : 'text-ok'}`}>{rubSigned(value)}</td>
-              {pct && <td className="w-20 whitespace-nowrap px-5 py-2 text-right tabular-nums text-muted">{pctText(pct[name] ?? null)}</td>}
+              <td className="py-2 pl-5 pr-2 sm:pr-5">
+                {name}
+                <GroupShare name={name} value={value} pct={share} />
+              </td>
+              <td className={`whitespace-nowrap px-2 py-2 text-right tabular-nums sm:px-5 ${Number(value) < 0 ? 'text-bad' : 'text-ok'}`}>{rubSigned(value)}</td>
+              <td className="whitespace-nowrap py-2 pl-2 pr-5 text-right tabular-nums text-muted sm:pl-5">{pctText(ofRevenue(value, revenue))}</td>
             </tr>
           ))}
         </tbody>
@@ -481,7 +501,7 @@ function Row({ label, pct, value, className = '', valueClass = '', testid }: {
   return (
     <div className={`${ROW} rounded-md ${className}`} data-testid={testid}>
       <span className="min-w-0 hyphens-auto break-words">{label}</span>
-      <span className="text-right tabular-nums text-muted">{pct}</span>
+      <span className="whitespace-nowrap text-right text-xs tabular-nums text-muted sm:text-sm">{pct}</span>
       <span className={`whitespace-nowrap text-right tabular-nums ${valueClass}`}>{value}</span>
     </div>
   )
@@ -491,8 +511,8 @@ const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   <div className="px-3 pb-0.5 pt-3 text-xs font-medium text-muted">{children}</div>
 )
 
-/** Начисления по типам и P&L (как в калькуляторе): доходы и расходы Ozon — каждая группа 100 %,
- *  итог — сколько пришло от Ozon, ниже P&L с процентом от выручки: прибыль синим, остаток зелёным или красным. */
+/** Начисления по типам и P&L (как в калькуляторе): доходы и расходы Ozon, сколько пришло, ниже — P&L. Проценты — от
+ *  выручки, со знаком суммы, как в P&L за период; доля среди доходов или удержаний — в «?» у статьи. */
 export function PnLTable({ byType, pnl, revenue, manual }: {
   byType: Record<string, string>
   pnl: PnL
@@ -507,21 +527,26 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
   const expenseSum = expense.reduce((s, [, v]) => s + Number(v), 0)
   const received = Number(pnl.effective_total)
   const net = pnl.net === null ? null : Number(pnl.net)
-  const pct = (name: string) => pctText(pnl.by_type_pct[name] ?? null)
+  const label = (name: string, v: string) => (
+    <>
+      {name}
+      <GroupShare name={name} value={v} pct={pnl.by_type_pct} />
+    </>
+  )
   return (
     <section className="pb-3" data-testid="pnl-table">
       <div className="px-1 sm:px-2">
         <div className={`${ROW} rounded-md bg-soft/60 text-xs font-medium text-muted`}>
           <span>Тип начисления</span>
-          <span className="text-right">% группы</span>
+          <span className="text-right">% от выручки</span>
           <span className="text-right">Сумма</span>
         </div>
         {income.length > 0 && <SectionLabel>Доходы · итого {rub(String(incomeSum))}</SectionLabel>}
         {income.map(([name, v]) => (
           <Row
             key={name}
-            label={name}
-            pct={pct(name)}
+            label={label(name, v)}
+            pct={pctText(ofRevenue(v, revenue))}
             value={rubSigned(v)}
             valueClass="text-ok"
             className={`hover:bg-soft ${isRevenueType(name) ? 'font-semibold' : ''}`}
@@ -530,18 +555,18 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
         ))}
         {expense.length > 0 && <SectionLabel>Расходы Ozon · итого {rub(String(Math.abs(expenseSum)))}</SectionLabel>}
         {expense.map(([name, v]) => (
-          <Row key={name} label={name} pct={pct(name)} value={rubSigned(v)} valueClass="text-bad" className="hover:bg-soft" testid="type-row" />
+          <Row key={name} label={label(name, v)} pct={pctText(ofRevenue(v, revenue))} value={rubSigned(v)} valueClass="text-bad" className="hover:bg-soft" testid="type-row" />
         ))}
         <Row
           label={manual ? 'Итого к получению от Ozon (введено вручную)' : 'Итого к получению от Ozon'}
-          pct={incomeSum > 0 ? pctText(String((Math.abs(received) / incomeSum) * 100)) : '—'}
+          pct={pctText(ofRevenue(pnl.effective_total, revenue))}
           value={rubSigned(pnl.effective_total)}
           className="mt-2 bg-soft/60 font-semibold"
           valueClass={received < 0 ? 'text-bad' : 'text-ok'}
           testid="received-row"
         />
-        <SectionLabel>P&amp;L · % от выручки{revenue !== null ? ` (${rub(revenue)})` : ''}</SectionLabel>
-        <Row label={costLabel} pct={pctText(pnl.pct_of_revenue.owed)} value={rubSigned(-Number(pnl.owed))} valueClass="text-bad" />
+        <SectionLabel>P&amp;L</SectionLabel>
+        <Row label={costLabel} pct={pctText(minus(pnl.pct_of_revenue.owed))} value={rubSigned(-Number(pnl.owed))} valueClass="text-bad" />
         <Row
           label={PROFIT.ozon.label}
           pct={pctText(pnl.pct_of_revenue.profit_before_tax)}
@@ -563,10 +588,10 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
             value="—"
           />
         ) : (
-          <Row label={pnl.tax_title ? `Налог · ${pnl.tax_title}` : 'Налог'} pct={pctText(pnl.pct_of_revenue.tax)} value={rubSigned(-Number(pnl.tax))} valueClass="text-warn" />
+          <Row label={pnl.tax_title ? `Налог · ${pnl.tax_title}` : 'Налог'} pct={pctText(minus(pnl.pct_of_revenue.tax))} value={rubSigned(-Number(pnl.tax))} valueClass="text-warn" />
         )}
         {Number(pnl.vat) > 0 && (
-          <Row label="НДС к уплате" pct={pctText(pnl.pct_of_revenue.vat)} value={rubSigned(-Number(pnl.vat))} valueClass="text-warn" />
+          <Row label="НДС к уплате" pct={pctText(minus(pnl.pct_of_revenue.vat))} value={rubSigned(-Number(pnl.vat))} valueClass="text-warn" />
         )}
         <Row
           label={net === null ? `${PROFIT.ozonNet.label} — налог не задан` : `${PROFIT.ozonNet.label} · ${MARGIN.after.label.toLowerCase()} ${pctText(pnl.margin)}`}

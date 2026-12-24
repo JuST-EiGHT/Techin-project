@@ -163,7 +163,7 @@ export default function UploadReportPage() {
           <ReportFigures report={report} />
           <MissingCostTable items={report.summary.missing_cost} />
           <Warnings items={[...report.summary.warnings, ...pnlWarnings(report)]} />
-          <ByTypeTable byType={report.summary.by_type} pct={report.pnl.by_type_pct} />
+          <ByTypeTable byType={report.summary.by_type} revenue={report.revenue_base} share={report.pnl.by_type_pct} />
         </div>
       )}
     </div>

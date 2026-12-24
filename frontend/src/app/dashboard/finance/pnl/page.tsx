@@ -303,14 +303,14 @@ function PnLBody({
         <>
           {statement}
           <details className="rounded-xl border border-line bg-card shadow-card" data-testid="by-type-details">
-            <summary className="cursor-pointer px-5 py-4 text-sm text-muted hover:text-fg">Начисления Ozon по типам — % внутри доходов и расходов, как в отчёте</summary>
+            <summary className="cursor-pointer px-5 py-4 text-sm text-muted hover:text-fg">Начисления Ozon по типам — как в отчёте</summary>
             <div className="border-t border-line pt-2">
               <PnLTable byType={byType} pnl={figures.pnl} revenue={revenue} manual={manual} />
             </div>
           </details>
         </>
       ) : (
-        <Panel flush title="Начисления по типам и P&amp;L" description="Доходы и расходы Ozon — каждая группа 100 %; ниже — P&amp;L, % от выручки">
+        <Panel flush title="Начисления по типам и P&amp;L" className="overflow-visible">
           <PnLTable byType={byType} pnl={figures.pnl} revenue={revenue} manual={manual} />
         </Panel>
       )}
