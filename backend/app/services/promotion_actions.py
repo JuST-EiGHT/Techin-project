@@ -13,7 +13,7 @@ POST /v1/actions/products/update, выход — POST /v2/actions/products/deact
 - акция не закончилась и не заморожена (после freeze_date Ozon не даёт менять список товаров и повышать цены);
 - товар — кандидат или участник этой акции по последней синхронизации;
 - цена в акции > 0, ниже обычной и не выше максимальной цены Ozon для участия;
-- цена в акции не ниже себестоимости с НДС × 1,05; без себестоимости — не проверить, значит нельзя (правило 5);
+- цена в акции не ниже себестоимости с НДС × 2; без себестоимости — не проверить, значит нельзя (правило 5);
 - данные Ozon не выглядят аномально: есть обычная цена, комиссия < 90 %;
 - одну пару товар × акция не меняем чаще раза в час (выход не ограничен — он убирает скидку);
 - маржа в минус — только с явным «понимаю» (accept_loss).
@@ -27,6 +27,7 @@ from fastapi import Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine import limit_price as common
 from app.engine import price_calculator as calc
 from app.engine.products import positive
 from app.engine.promotions import is_boosting
@@ -43,7 +44,7 @@ from app.models.product import Product
 from app.models.promotion import Promotion, PromotionProduct
 from app.schemas.promotion import WHOLE_STOCK_WARNING
 from app.schemas.sync import utc
-from app.services import audit, price_safety, pricing
+from app.services import audit, limit_price, price_safety, pricing
 from app.services.stocks import latest_stocks
 from app.services.sync.finance import MSK
 from app.services.sync.parsing import to_id
@@ -53,7 +54,7 @@ JOIN, UPDATE, LEAVE = "promotion.join", "promotion.update", "promotion.leave"
 ENTITY = PROMOTION_ENTITY
 UPDATE_PATH = "/v1/actions/products/update"
 DEACTIVATE_PATH = "/v2/actions/products/deactivate"
-# лимиты §8 — общие с изменением цен (services/price_safety): себестоимость с НДС × 1,05, час между изменениями пары
+# лимиты §8 — общие с изменением цен (services/price_safety): себестоимость с НДС × 2, час между изменениями пары
 # товар × акция, комиссия от 90 % — ошибка данных
 COST_FLOOR = price_safety.COST_FLOOR
 PAUSE = price_safety.PAUSE
@@ -181,7 +182,7 @@ async def join_preview(
             floor = (inputs.cost * inputs.supplier_vat * COST_FLOOR).quantize(CENT, ROUND_HALF_UP)
             if action_price < floor:
                 errors.append(
-                    f"Цена в акции ниже себестоимости с НДС + 5 % ({rub(floor)}) — так нельзя, это защита от ошибки."
+                    f"Цена в акции ниже себестоимости с НДС × 2 ({rub(floor)}) — так нельзя, это защита от ошибки."
                 )
         if regular is not None and regular > 0:
             discount = (regular - action_price) / regular * 100
@@ -217,6 +218,14 @@ async def join_preview(
         warnings.append(WHOLE_STOCK_WARNING)
         if b is not None:
             whole_total = {"qty": t.on_hand, "profit": _s(b.profit * t.on_hand)}
+    # 9.2b: у бустингов цена в акции — предельная цена товара, одна на все такие акции
+    if common.is_common_price(t.promo.title, t.promo.action_type) and action_price is not None and action_price > 0:
+        others = [o for o in (await limit_price.load_offers(db, user_id, [t.product.id])).get(t.product.id, [])
+                  if o.key != str(t.promo.id)]
+        warnings.append(common.entry_text(action_price, regular))
+        warnings += limit_price.warnings(others, regular, action_price)
+        if lowered := common.restriction_text(action_price, positive(snap.min_price) if snap else None):
+            warnings.append(lowered)
     after = {"participating": True, "action_price": _s(action_price), "stock": stock}
     return {
         "action": "update" if mode == UPDATE else "join", "applied": False, "can_apply": not errors,

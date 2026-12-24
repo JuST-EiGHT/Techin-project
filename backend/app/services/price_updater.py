@@ -43,7 +43,7 @@ from app.models import audit as audit_model
 from app.models.price_change import APPLIED, BLOCKED, FAILED, MANUAL_SINGLE, PREVIEW, REJECTED, UNKNOWN, PriceChange
 from app.models.product import Product, ProductPrice
 from app.schemas.sync import utc
-from app.services import audit, price_safety, pricing
+from app.services import audit, limit_price, price_safety, pricing
 from app.services.sync.finance import MSK
 from app.services.sync.parsing import to_id
 from app.services.sync.products import PRICE_FIELDS, changed_snapshot, fetch_prices, latest_prices, price_attrs
@@ -180,8 +180,10 @@ async def preview(
         errors.insert(0, ARCHIVED)
     if fresh and snap is None:
         errors.insert(0, NOT_IN_OZON)
-    warnings = safety.warnings + warnings
     cur = positive(snap.price) if snap is not None else None
+    # 9.2b: у бустингов одна предельная цена — в какие акции товар войдёт и из каких выйдет
+    offers = await limit_price.load_offers(db, user_id, [product.id])
+    warnings = safety.warnings + limit_price.warnings(offers.get(product.id), cur, new_price) + warnings
 
     now = _now()
     row = PriceChange(

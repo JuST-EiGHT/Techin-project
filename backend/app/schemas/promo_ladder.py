@@ -138,6 +138,7 @@ class TodoOut(BaseModel):
     steps_total: int | None
     sendable: bool
     ready: bool
+    locked: bool = False  # 9.2b: акция с общей предельной ценой — лесенка не отправляет
     hold: bool = False  # правка 17.12: поднять до цены идущей ступени — вошла в Ozon раньше очереди
 
 

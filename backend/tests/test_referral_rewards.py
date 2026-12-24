@@ -134,17 +134,33 @@ def test_masked_number_matching():
 
 def test_reward_rules_and_prices():
     assert rw.earned(5, 2) == 2 and rw.earned(1, 3) == 0
-    assert rw.discounted(Decimal(540), rw.PERCENT, Decimal(10)) == Decimal("486.00")
-    assert rw.discounted(Decimal(540), rw.CURRENCY, Decimal(600)) == Decimal("0.01")
+    assert rw.discounted(Decimal(540), Decimal(10)) == Decimal("486.00")
     assert rw.max_safe_percent(Decimal(500), Decimal(400)) == Decimal("20.0")
     assert rw.check_product(Decimal(540), Decimal(-3), [], Decimal(0)).reason.endswith("в минус")
     assert rw.check_product(Decimal(540), Decimal(30), [], Decimal(50)).ok is False
     assert rw.check_product(Decimal(540), None, ["Нет себестоимости"], Decimal(0)).reason.startswith("Прибыль не посчитать")
-    assert rw.default_budget(rw.PERCENT, Decimal(10), [Decimal(540), Decimal(300)], 20) == 1080
+    assert rw.default_budget(Decimal(10), [Decimal(540), Decimal(300)], 20) == 1080
     with pytest.raises(rw.RewardError):
-        rw.check_action(rw.PERCENT, Decimal(95), date(2026, 12, 1), date(2026, 12, 31), 10, date(2026, 11, 28))
+        rw.check_action(Decimal(95), date(2026, 12, 1), date(2026, 12, 31), 10, date(2026, 11, 28))
     with pytest.raises(rw.RewardError, match="позже начала"):
-        rw.check_action(rw.PERCENT, Decimal(10), date(2026, 12, 1), date(2026, 12, 1), 10, date(2026, 11, 28))
+        rw.check_action(Decimal(10), date(2026, 12, 1), date(2026, 12, 1), 10, date(2026, 11, 28))
+
+
+def test_rubles_to_percent():
+    """Ozon с 17.11.2026 — только проценты: желаемые рубли → целый процент по медиане цен."""
+    prices = [Decimal(500), Decimal(1000), Decimal(20000)]
+    r = rw.percent_for(Decimal(50), prices)
+    assert (r.percent, r.typical_price, r.typical_off) == (Decimal(5), Decimal(1000), Decimal(50))
+    assert (r.min_off, r.max_off) == (Decimal(25), Decimal(1000))
+    assert rw.percent_for(Decimal(1), prices).percent == 1  # не ноль
+    assert rw.percent_for(Decimal(50), [Decimal(540), Decimal(0)]).percent == 9
+    for amount in (10, 37, 120, 333, 900):  # у обычного товара — с точностью до половины процента
+        r = rw.percent_for(Decimal(amount), prices)
+        assert r.percent == int(r.percent) and abs(r.typical_off - amount) <= r.typical_price / 200
+    with pytest.raises(rw.RewardError, match="90 %"):
+        rw.percent_for(Decimal(950), prices)
+    with pytest.raises(rw.RewardError, match="Нет цен"):
+        rw.percent_for(Decimal(50), [])
 
 
 # ── сценарий целиком ──
@@ -325,9 +341,8 @@ async def test_promo_action_preview_apply_codes_and_reward(client, tokens, sessi
 
 async def test_ozon_errors_and_timeout(client, tokens, sessions, ozon):
     await ready(client, tokens, sessions)
-    body = {"discount_type": "currency", "discount_value": "50", "count_codes": 3}
+    body = {"discount_type": "percent", "discount_value": "9", "count_codes": 3}
     pv = (await client.post(f"{API}/actions/preview", json=body, headers=auth(tokens))).json()
-    assert pv["ozon_request"]["discount_type"] == "CURRENCY"
     ozon.post("/v1/seller-actions/create/voucher").respond(400, json={"message": "budget is too small"})
     act = (await client.post(f"{API}/actions/{pv['id']}/apply", json={"confirmed": True}, headers=auth(tokens))).json()
     assert act["status"] == "failed" and "budget is too small" in act["error"]
@@ -349,3 +364,63 @@ async def test_ozon_errors_and_timeout(client, tokens, sessions, ozon):
     anna = (await client.get(f"{API}/participants", headers=auth(tokens))).json()["items"][0]
     r = await client.post(f"{API}/participants/{anna['id']}/reward", headers=auth(tokens))
     assert r.status_code == 400 and "не положена" in r.json()["detail"]
+
+
+async def test_rubles_become_percent(client, tokens, sessions, ozon):
+    """Владелец вводит 50 ₽ (товары по 540 ₽): сервис показывает 9 %, сохраняет и отправляет в Ozon только процент."""
+    store, _ = await ready(client, tokens, sessions)
+    r = await client.get(f"{API}/reward-percent", params={"amount": "50"}, headers=auth(tokens))
+    assert r.status_code == 200, r.text
+    assert Decimal(r.json()["percent"]) == 9 and Decimal(r.json()["typical_off"]) == Decimal("48.60")
+    r = await client.get(f"{API}/reward-percent", params={"amount": "530"}, headers=auth(tokens))
+    assert r.status_code == 400 and "90 %" in r.json()["detail"]
+
+    r = await client.put(f"{API}/reward-rule", json={"every": 1, "type": "currency", "value": "50"}, headers=auth(tokens))
+    assert r.status_code == 200 and (r.json()["type"], Decimal(r.json()["value"])) == ("percent", Decimal(9))
+    row = (await client.get(f"{API}/participants", headers=auth(tokens))).json()["items"][0]
+    assert "9\u00a0%" in row["message"] and "₽" not in row["message"]
+
+    pv = (await client.post(f"{API}/actions/preview", json={"discount_type": "currency", "discount_value": "50",
+                                                           "count_codes": 3}, headers=auth(tokens))).json()
+    assert (pv["discount_type"], Decimal(pv["discount_value"])) == ("percent", Decimal(9))
+    assert pv["ozon_request"]["discount_type"] == "PERCENT" and pv["ozon_request"]["discount_value"] == 9.0
+    created = ozon.post("/v1/seller-actions/create/voucher").respond(200, json={"action_id": 778})
+    added = ozon.post("/v1/seller-actions/products/add").respond(200, json={})
+    ozon.post("/v1/seller-actions/voucher/get").respond(200, json={})
+    act = (await client.post(f"{API}/actions/{pv['id']}/apply", json={"confirmed": True}, headers=auth(tokens))).json()
+    assert act["status"] == "applied"
+    assert json.loads(created.calls[0].request.content)["discount_type"] == "PERCENT"
+    items = json.loads(added.calls[0].request.content)["products"]
+    assert items and all(p["discount_percent"] == 9.0 and "action_price" not in p for p in items)
+
+
+async def test_old_ruble_records(client, tokens, sessions, ozon):
+    """Сохранённое до правки: правило в ₽ действует процентом и не переписывается, старый предпросмотр в Ozon не уходит,
+    акция в ₽ остаётся в истории."""
+    from app.models.referral import ReferralAction, ReferralProgram
+    store, _ = await ready(client, tokens, sessions)
+    await client.put(f"{API}/reward-rule", json={"every": 1, "type": "percent", "value": "10"}, headers=auth(tokens))
+    now = datetime.now(UTC)
+
+    def action(status):
+        return ReferralAction(user_id=store, status=status, title="Рубли", discount_type="currency",
+                              discount_value=Decimal(50), date_start=today_msk(), date_end=today_msk() + timedelta(days=9),
+                              count_codes=1, budget=50, products=[], created_at=now)
+    async with sessions() as db:
+        prog = await db.get(ReferralProgram, store)
+        prog.reward_type, prog.reward_value = "currency", Decimal(50)
+        pv = action("preview")
+        db.add_all([pv, action("applied")])
+        await db.commit()
+        pid = pv.id
+    rule = (await client.get(f"{API}/settings", headers=auth(tokens))).json()["reward"]
+    assert (rule["type"], Decimal(rule["value"]), Decimal(rule["saved_amount"])) == ("percent", Decimal(9), Decimal(50))
+    assert "9\u00a0%" in (await client.get(f"{API}/participants", headers=auth(tokens))).json()["items"][0]["message"]
+    async with sessions() as db:
+        assert (await db.get(ReferralProgram, store)).reward_type == "currency"  # само не переписалось
+
+    sent = ozon.post("/v1/seller-actions/create/voucher").respond(200, json={"action_id": 1})
+    r = await client.post(f"{API}/actions/{pid}/apply", json={"confirmed": True}, headers=auth(tokens))
+    assert r.status_code == 410 and "рассчитайте заново" in r.json()["detail"] and not sent.called
+    rows = (await client.get(f"{API}/actions", headers=auth(tokens))).json()
+    assert [(a["discount_type"], Decimal(a["discount_value"])) for a in rows] == [("currency", Decimal(50))]

@@ -105,6 +105,7 @@ export type Todo = {
   step_no: number | null
   steps_total: number | null
   sendable: boolean
+  locked: boolean // акция с общей предельной ценой: лесенка её цену не отправляет (9.2b)
   ready: boolean
   hold?: boolean // правка 17.12: поднять до цены идущей ступени — вошла в Ozon раньше очереди
 }
@@ -219,7 +220,7 @@ export const BINDING: Record<NonNullable<Step['binding']>, string> = {
 
 export const FLOOR_BY: Record<Thresholds['floor_by'], string> = {
   margin: 'маржа «низкой маржи» из настроек',
-  cost: 'себестоимость с НДС + 5 %',
+  cost: 'себестоимость с НДС × 2',
   profit: 'минимальная допустимая прибыль',
 }
 
