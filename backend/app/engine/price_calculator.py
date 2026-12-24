@@ -93,6 +93,9 @@ class PriceParams:
     # W — доля товара, возвращённого после покупки, на 1 проданную шт.: его себестоимость списывается — продать
     # снова нельзя (решение владельца 18.12.2026); невыкуп возвращается целым и не списывается
     writeoff_share: Decimal = ZERO
+    # T — доход для налога и НДС, доля цены продавца: с 1.12.2026 доход — цена, которую заплатил покупатель (письмо ФНС
+    # от 02.09.2026 № СД-35-3/11693@), а скидка Ozon уменьшает его вознаграждение; данных нет — 1, с запасом
+    income_share: Decimal = Decimal(1)
 
     @property
     def shares_pct(self) -> Decimal:
@@ -111,14 +114,15 @@ def coefficients(p: PriceParams) -> tuple[Decimal, Decimal]:
     shares = p.shares_pct / HUNDRED
     ozon_fixed = p.logistics + p.storage + p.returns
     goods = p.cost * (1 + p.writeoff_share)  # проданная штука и списанные возвращённые на одну продажу
+    base = p.income_share
+    alpha = 1 - shares - base * (1 - net)
     if t.vat_deduct:  # всё без НДС: НДС поставщика и услуг Ozon — к вычету
         services = HUNDRED / (HUNDRED + t.services_vat_pct)
-        alpha = net - shares * services
+        alpha += (shares - (1 - base)) * (1 - services)  # услуги Ozon меньше на его скидку — и вычет с них
         beta = ozon_fixed * services + p.other + goods
     else:
-        alpha = net - shares
         beta = ozon_fixed + p.other + goods * p.supplier_vat
-    alpha -= net * t.income_tax_pct / HUNDRED
+    alpha -= base * net * t.income_tax_pct / HUNDRED
     alpha -= p.extra_pct / HUNDRED  # свои расходы долей цены — не услуги Ozon, НДС с них не вычитается
     return alpha, beta
 
@@ -189,12 +193,13 @@ def breakdown(p: PriceParams, price: Decimal) -> Breakdown:
     extra = price * p.extra_pct / HUNDRED
     cost = p.cost * p.supplier_vat
     writeoff = cost * p.writeoff_share
-    out_vat = price * t.vat_pct / (HUNDRED + t.vat_pct)
+    income = price * p.income_share  # доход для налога и НДС — цена покупателя
+    out_vat = income * t.vat_pct / (HUNDRED + t.vat_pct)
     vat = out_vat
     if t.vat_deduct:
-        services = commission + acquiring + ad + p.logistics + p.storage + p.returns
+        services = commission + acquiring + ad + p.logistics + p.storage + p.returns - (price - income)
         vat -= (cost - p.cost) * (1 + p.writeoff_share) + services * t.services_vat_pct / (HUNDRED + t.services_vat_pct)
-    income_tax = (price - out_vat) * t.income_tax_pct / HUNDRED
+    income_tax = (income - out_vat) * t.income_tax_pct / HUNDRED
     profit = (price - commission - acquiring - ad - extra - p.logistics - p.returns - p.storage - p.other - cost - writeoff
               - vat - income_tax)
     profit_tax = max(profit, ZERO) * t.profit_tax_pct / HUNDRED
