@@ -97,6 +97,7 @@ function Ladder() {
         </div>
       </PageHeader>
       <div className="space-y-4">
+        <CommonPriceNote />
         {settings && (
           <Panel title="Настройки лесенки" description="Для всех товаров магазина. Изменили — сохранённые планы помечаются «устарел», их нужно пересчитать." testid="ladder-settings-panel">
             <LadderSettingsForm onSaved={() => setReload((n) => n + 1)} />
@@ -118,6 +119,20 @@ const TAB_ITEMS: { value: OverviewTab; label: string; tone?: 'bad' | 'warn'; tit
   { value: 'stale', label: 'План устарел', tone: 'warn', title: 'Данные изменились — план нужно пересчитать' },
   { value: 'raise', label: 'Подъём цены', tone: 'warn', title: 'Без акций товар ниже границы — плавный подъём цены' },
 ]
+
+/** 9.2b: у бустингов одна предельная цена на товар — ступени в них лесенка не отправляет. */
+function CommonPriceNote() {
+  return (
+    <div className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm" role="note" data-testid="ladder-common-price">
+      <span className="font-medium">В «Эластичный» и «Максимальный бустинг» лесенка цены не отправляет.</span> У товара в них
+      одна предельная цена: дешёвая ступень снизила бы её сразу во всех. Меняйте цену в{' '}
+      <Link href="/dashboard/products/prices" className="text-accent hover:underline">
+        «Ценах»
+      </Link>
+      : до отправки сервис покажет, в какие акции товар войдёт и из каких выйдет.
+    </div>
+  )
+}
 
 function inTab(r: OverviewRow, tab: OverviewTab): boolean {
   if (tab === 'due') return r.ready > 0 && (r.has_ladder || r.raising)
@@ -580,7 +595,7 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                 />
                 <span
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold tabular-nums ${t.ready ? 'bg-accent text-on-accent' : 'bg-soft text-muted'}`}
-                  title={t.ready ? 'Можно отправить сейчас' : 'Позже — по очереди лесенки'}
+                  title={t.ready ? 'Можно отправить сейчас' : t.locked ? 'Лесенка не отправляет: у бустингов общая цена' : 'Позже — по очереди лесенки'}
                   data-testid="ladder-todo-no"
                 >
                   {i + 1}
@@ -589,6 +604,7 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{t.title}</span>
                     <Badge tone={t.kind === 'wait' || t.kind === 'cabinet' ? 'muted' : 'accent'}>{KIND_BADGE[t.kind]}</Badge>
+                    {t.locked && <Badge tone="warn">не отправляем: общая цена</Badge>}
                     {t.urgent && <Badge tone="bad">срочно</Badge>}
                   </div>
                   <div className="mt-0.5 text-sm text-muted">{t.reason}</div>

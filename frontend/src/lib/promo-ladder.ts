@@ -105,6 +105,7 @@ export type Todo = {
   step_no: number | null
   steps_total: number | null
   sendable: boolean
+  locked: boolean // акция с общей предельной ценой: лесенка её цену не отправляет (9.2b)
   ready: boolean
   hold?: boolean // правка 17.12: поднять до цены идущей ступени — вошла в Ozon раньше очереди
 }
