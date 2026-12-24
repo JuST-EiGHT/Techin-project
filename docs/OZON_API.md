@@ -447,10 +447,11 @@ Ozon и с акциями. Не путать с `marketing_price` в нашей 
 по примерам документации, в предпросмотре сервиса видно, что уйдёт в Ozon; ответ и ошибка Ozon сохраняются как есть
 (`referral_actions.ozon_requests`). **Параметры проверить на ключе владельца** (первая акция — с малым числом кодов).
 
-- `/v1/seller-actions/create/voucher` — `title`, `discount_type` (`PERCENT` / `CURRENCY`), `discount_value`,
+- `/v1/seller-actions/create/voucher` — `title`, `discount_type` (только `PERCENT`: `CURRENCY` Ozon убрал 17.11.2026,
+  https://t.me/OzonSellerAPI/731), `discount_value`,
   `date_start` / `date_end` (ISO с поясом, по Москве), `budget`, `voucher_parameters` (`count_codes`, `is_private: true`,
   `type: "ONE"` — одноразовые) → `action_id`. Таймаут — «могла создаться»: повтор не отправляем, проверить в кабинете.
-- `/v1/seller-actions/products/add` — `action_id`, `products[]` (`product_id` + `discount_percent` или `action_price`),
+- `/v1/seller-actions/products/add` — `action_id`, `products[]` (`product_id` + `discount_percent`; есть и `action_price` — не используем),
   до 100 за запрос.
 - `/v1/seller-actions/voucher/get` — `action_id` → ссылка на файл с кодами (CSV); скачиваем только с доменов Ozon.
   Коды Ozon готовит не сразу — «Загрузить коды» позже.

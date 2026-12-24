@@ -25,6 +25,7 @@ import {
   type PurchaseList,
   REWARD_WHY,
   type ReferralSettings,
+  type RubPercent,
   type SentChannel,
   type TrafficReport,
   applyAction,
@@ -37,6 +38,7 @@ import {
   markRewardSent,
   previewAction,
   restoreTrafficReport,
+  rubToPercent,
   saveRewardRule,
   uploadTrafficReport,
 } from '@/lib/referral'
@@ -305,10 +307,71 @@ export function PurchasesTab({ settings, onReports }: { settings: ReferralSettin
 
 // ---------- промокоды ----------
 
+type DiscountType = 'percent' | 'currency'
+
+/** Скидка в % или желаемая в ₽: под полем — какой процент подобран и сколько рублей он даёт. */
+function DiscountField({ id, label, type, value, onType, onValue, required }: {
+  id: string
+  label: string
+  type: DiscountType
+  value: string
+  onType: (t: DiscountType) => void
+  onValue: (v: string) => void
+  required?: boolean
+}) {
+  const [calc, setCalc] = useState<RubPercent | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setCalc(null)
+    setError(null)
+    const amount = value.trim().replace(',', '.')
+    if (type !== 'currency' || !(Number(amount) > 0)) return
+    let live = true
+    const t = setTimeout(() => {
+      rubToPercent(amount).then(
+        (r) => live && setCalc(r),
+        (err) => live && setError(errorMessage(err)),
+      )
+    }, 300)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [type, value])
+  return (
+    <Field label={label} htmlFor={id} required={required} help={REWARD_WHY.discount}>
+      <div className="flex items-center gap-2">
+        <input id={id} inputMode="decimal" value={value} onChange={(e) => onValue(e.target.value)} className={`${input} w-24`} data-testid={id} />
+        <Segmented
+          size="sm"
+          value={type}
+          onChange={onType}
+          label="Скидка в"
+          options={[
+            { value: 'percent', label: '%' },
+            { value: 'currency', label: '₽' },
+          ]}
+        />
+      </div>
+      {calc && (
+        <p className="text-xs text-muted" data-testid={`${id}-percent`}>
+          <span className="font-medium text-fg">Промокод на {Number(calc.percent)} %</span>: у товара за {rub(calc.typical_price)} это {rub(calc.typical_off)}
+          {calc.min_off !== calc.max_off && <>, у остальных от {rub(calc.min_off)} до {rub(calc.max_off)}</>}
+        </p>
+      )}
+      {error && (
+        <p className="text-xs text-bad" role="alert">
+          {error}
+        </p>
+      )}
+    </Field>
+  )
+}
+
 function RulePanel({ settings, onSaved }: { settings: ReferralSettings; onSaved: () => void }) {
   const r = settings.reward
   const [every, setEvery] = useState(String(r.every))
-  const [type, setType] = useState<'percent' | 'currency'>(r.type)
+  const [type, setType] = useState<DiscountType>(r.type)
   const [value, setValue] = useState(String(Number(r.value)))
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -316,8 +379,10 @@ function RulePanel({ settings, onSaved }: { settings: ReferralSettings; onSaved:
     e.preventDefault()
     setError(null)
     try {
-      await saveRewardRule({ every: Number(every), type, value: value.replace(',', '.') })
-      setMsg('Сохранено')
+      const saved = await saveRewardRule({ every: Number(every), type, value: value.replace(',', '.') })
+      setType('percent')
+      setValue(String(Number(saved.value)))
+      setMsg(type === 'currency' ? `Сохранено: ${Number(saved.value)} %` : 'Сохранено')
       onSaved()
     } catch (err) {
       setError(errorMessage(err))
@@ -325,31 +390,24 @@ function RulePanel({ settings, onSaved }: { settings: ReferralSettings; onSaved:
   }
   return (
     <Panel title="Правило награды" description={REWARD_WHY.rule} testid="referral-rule">
-      <form onSubmit={save} className="flex flex-wrap items-end gap-3">
+      <form onSubmit={save} className="flex flex-wrap items-start gap-3">
         <Field label="Выкупов друзей на промокод" htmlFor="rule-every">
           <input id="rule-every" type="number" min={1} max={100} value={every} onChange={(e) => setEvery(e.target.value)} className={`${input} w-24`} data-testid="rule-every" />
         </Field>
-        <Field label="Скидка по промокоду" htmlFor="rule-value">
-          <div className="flex items-center gap-2">
-            <input id="rule-value" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} className={`${input} w-24`} data-testid="rule-value" />
-            <Segmented
-              size="sm"
-              value={type}
-              onChange={setType}
-              label="Скидка в"
-              options={[
-                { value: 'percent', label: '%' },
-                { value: 'currency', label: '₽' },
-              ]}
-            />
-          </div>
-        </Field>
-        <Button type="submit" variant="primary" data-testid="rule-save">
-          Сохранить
-        </Button>
-        {msg && <span className="text-sm text-ok">{msg}</span>}
-        {error && <span className="text-sm text-bad">{error}</span>}
+        <DiscountField id="rule-value" label="Скидка по промокоду" type={type} value={value} onType={setType} onValue={setValue} />
+        <div className="flex flex-wrap items-center gap-3 sm:pt-6">
+          <Button type="submit" variant="primary" data-testid="rule-save">
+            Сохранить
+          </Button>
+          {msg && <span className="text-sm text-ok">{msg}</span>}
+          {error && <span className="text-sm text-bad">{error}</span>}
+        </div>
       </form>
+      {r.saved_amount && (
+        <p className="mt-3 text-sm text-muted" data-testid="rule-legacy">
+          Раньше вы сохранили скидку {rub(r.saved_amount)}. Ozon больше не принимает рубли, поэтому сейчас действует {Number(r.value)} %. Нажмите «Сохранить», чтобы закрепить процент.
+        </p>
+      )}
     </Panel>
   )
 }
@@ -376,7 +434,10 @@ function ProductsTable({ items, blocked }: { items: ActionPreview['products']; b
                 <Sub tone={blocked ? 'bad' : undefined}>{blocked ? x.reason : x.name ?? ''}</Sub>
               </td>
               <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{rub(x.price)}</td>
-              <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{rub(x.discounted)}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                {rub(x.discounted)}
+                {x.price && x.discounted && <Sub>скидка {rub(Number(x.price) - Number(x.discounted))}</Sub>}
+              </td>
               <td className={`whitespace-nowrap px-3 py-2 text-right tabular-nums ${x.unit_profit && Number(x.unit_profit) < 0 ? 'text-bad' : ''}`}>
                 {rub(x.unit_profit)}
                 {x.max_percent !== null && <Sub>можно до {x.max_percent} %</Sub>}
@@ -392,7 +453,7 @@ function ProductsTable({ items, blocked }: { items: ActionPreview['products']; b
 function ActionForm({ settings, onCreated, auto, onAutoDone }: { settings: ReferralSettings; onCreated: (a: ActionRow) => void; auto?: boolean; onAutoDone?: () => void }) {
   const r = settings.reward
   const today = todayMsk()
-  const [type, setType] = useState<'percent' | 'currency'>(r.type)
+  const [type, setType] = useState<DiscountType>(r.type)
   const [value, setValue] = useState(String(Number(r.value)))
   const [start, setStart] = useState(today)
   const [end, setEnd] = useState('')
@@ -456,21 +517,7 @@ function ActionForm({ settings, onCreated, auto, onAutoDone }: { settings: Refer
     <Panel title="Новая акция с промокодами" description={REWARD_WHY.action} testid="referral-action-form">
       <form onSubmit={calc} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Field label="Скидка" htmlFor="act-value" required>
-            <div className="flex items-center gap-2">
-              <input id="act-value" inputMode="decimal" value={value} onChange={(e) => setValue(e.target.value)} className={`${input} w-24`} data-testid="act-value" />
-              <Segmented
-                size="sm"
-                value={type}
-                onChange={setType}
-                label="Скидка в"
-                options={[
-                  { value: 'percent', label: '%' },
-                  { value: 'currency', label: '₽' },
-                ]}
-              />
-            </div>
-          </Field>
+          <DiscountField id="act-value" label="Скидка" type={type} value={value} onType={setType} onValue={setValue} required />
           <Field label="Промокодов" htmlFor="act-codes" required hint="Одноразовые, до 1000">
             <input id="act-codes" type="number" min={1} max={1000} value={codes} onChange={(e) => setCodes(e.target.value)} className={input} data-testid="act-codes" />
           </Field>
@@ -501,7 +548,7 @@ function ActionForm({ settings, onCreated, auto, onAutoDone }: { settings: Refer
       {pv && (
         <div className="mt-5 space-y-4 border-t border-line pt-4" data-testid="act-preview-result">
           <p className="text-sm">
-            В акцию войдут <span className="font-medium">{pv.products.length}</span> {plural(pv.products.length, 'товар', 'товара', 'товаров')}
+            Скидка <span className="font-medium" data-testid="act-percent">{Number(pv.discount_value)} %</span>. В акцию войдут <span className="font-medium">{pv.products.length}</span> {plural(pv.products.length, 'товар', 'товара', 'товаров')}
             {pv.blocked.length > 0 && (
               <>
                 , не войдут <span className="font-medium text-bad">{pv.blocked.length}</span> — с этой скидкой они в минус или прибыль не посчитать
