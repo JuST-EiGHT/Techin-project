@@ -34,6 +34,7 @@ CENT = Decimal("0.01")
 REVENUE = accrual_types.REVENUE  # и «Сумма реализации» (новый формат Ozon) — accrual_types
 RETURN = accrual_types.RETURN
 SALES_TYPES = (*accrual_types.REVENUE_NAMES, "баллы за скидки", "программы партнеров")  # «Продажи» Ozon: по цене продавца
+POINTS = "баллы за скидки"
 COMMISSION_WORDS = ("вознаграждени",)  # вознаграждение за продажу, возврат вознаграждения
 RETURNS_WORDS = ("обратн", "невыкуп", "возврат")  # обратная логистика, обработка возвратов, отмен и невыкупов
 # возврат выручки, баллов и партнёрских выплат — сторона продаж, а не расход на возврат; компенсации — доход
@@ -106,6 +107,9 @@ class ProductRow:
     not_bought: int = 0  # невыкуплено: отправления с обратной логистикой без выручки и возврата выручки
     revenue: Decimal = ZERO
     sales: Decimal = ZERO  # «Продажи» Ozon — выручка + баллы за скидки + программы партнёров (начисления в плюс)
+    # продажи по полной цене продавца, до скидки Ozon: с 1.12.2026 Ozon не возвращает скидку баллами, и `sales` — уже
+    # после скидки; доли рекламы в расчёте цены — от этой суммы (правка 24.12.2026)
+    full_sales: Decimal = ZERO
     commission: Decimal = ZERO
     logistics: Decimal = ZERO
     returns: Decimal = ZERO  # обратная логистика, обработка возвратов, отмен и невыкупов
@@ -180,6 +184,8 @@ class ProductPnL:
 
 
 # (себестоимость единицы без НДС, коэффициент НДС поставщика у артикула или None) на дату
+# (номер отправления, артикул) → цена продавца за штуку в заказе, до скидки Ozon
+OrderPrices = dict[tuple[str, str], Decimal]
 CostLookup = Callable[[str, date], tuple[Decimal, Decimal | None] | None]
 
 
@@ -231,6 +237,9 @@ class _Posting:
     sold: bool = False  # есть «Выручка»
     returned: bool = False  # есть «Возврат выручки»
     return_qty: int = 0  # штук в строках возврата (обратная логистика, обработка); 0 — строк нет
+    sales: Decimal = ZERO  # выручка + баллы + партнёры отправления
+    sold_qty: int = 0
+    points: bool = False  # есть «Баллы за скидки» — скидку Ozon вернул баллами, sales — уже полная цена
 
 
 def compute(
@@ -240,6 +249,7 @@ def compute(
     with_vat: bool,
     default_vat: Decimal,
     storage_shares: StorageShares | None = None,
+    order_prices: OrderPrices | None = None,
 ) -> ProductPnL:
     rows: dict[str, ProductRow] = {}
     unallocated = Unallocated()
@@ -259,6 +269,7 @@ def compute(
                     row.removal_logistics += amount
         if is_sales(ln.type_name) and amount > 0:
             row.sales += amount
+            row.full_sales += amount
 
     for ln in lines:
         period_total += ln.amount
@@ -291,12 +302,16 @@ def compute(
         if via_posting:
             row.by_posting += ln.amount
         post = postings.setdefault(offer, {}).setdefault(ln.posting_number, _Posting()) if ln.posting_number else None
+        if post and is_sales(ln.type_name) and ln.amount > 0:
+            post.sales += ln.amount
+            post.points = post.points or norm(ln.type_name) == POINTS
         if group == "revenue":
             qty = ln.quantity or 1  # как в отчёте: пусто или 0 — одна штука
             row.revenue += ln.amount
             row.qty += qty
             if post:
                 post.sold = True
+                post.sold_qty += qty
             rec = cost_of(offer, ln.day)
             if rec is None:
                 row.cost_missing = True
@@ -314,6 +329,10 @@ def compute(
             post.return_qty = max(post.return_qty, ln.quantity or 1)
 
     for offer, row in rows.items():
+        for number, p in postings.get(offer, {}).items():
+            price = (order_prices or {}).get((number, offer))
+            if p.sold and not p.points and price is not None:  # скидка Ozon — разница с ценой в заказе, если она есть
+                row.full_sales += max(price * p.sold_qty - p.sales, ZERO)
         row.not_bought = sum(p.return_qty for p in postings.get(offer, {}).values()
                              if p.return_qty and not p.sold and not p.returned)
         acc = costs.get(offer)

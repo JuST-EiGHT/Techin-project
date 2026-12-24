@@ -339,7 +339,8 @@ async def supply_recs_check(db: AsyncSession, args, out, _ask) -> None:
 
 PRICE_CHECK_FIELDS = (
     ("qty", "продано, шт."), ("not_bought", "невыкуплено, шт."), ("returned_qty", "возвращено, шт."),
-    ("revenue", "выручка"), ("sales", "продажи (выручка + баллы + партнёры)"), ("commission", "комиссия"),
+    ("revenue", "выручка"), ("sales", "продажи (выручка + баллы + партнёры)"),
+    ("full_sales", "продажи по полной цене, до скидки Ozon"), ("commission", "комиссия"),
     ("logistics", "логистика"), ("returns", "возвраты и невыкупы"), ("ads", "реклама"), ("storage", "хранение"),
     ("other", "прочее"), ("removal", "из них вывоз со склада"), ("total", "начислено Ozon"), ("cost", "себестоимость проданного"), ("profit", "прибыль"),
     ("margin", "маржа, %"),

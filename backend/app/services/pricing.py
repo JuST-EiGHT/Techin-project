@@ -84,7 +84,7 @@ class Facts:
     qty: int
     returns: Decimal  # возвраты и невыкупы, ₽ на шт.
     storage: Decimal | None  # хранение по отчёту о размещении, ₽ на шт.; None — отчёта за эти дни нет
-    ads_pct: Decimal  # своя реклама товара, % от продаж
+    ads_pct: Decimal  # своя реклама товара, % от продаж по полной цене (до скидки Ozon)
     not_bought: int = 0
     returned: int = 0
     buyout_pct: Decimal | None = None
@@ -360,7 +360,7 @@ async def load_logistics(
         totals = data["totals"]
         if shop.per_unit is None and totals["qty"] > 0:
             qty, un = totals["qty"], data["unallocated"].get("by_group") or {}
-            sales = _d(totals.get("sales"))
+            sales = _d(totals.get("full_sales") or totals.get("sales"))  # по полной цене — на неё доля и умножается
             logistics = str(_d(totals["logistics"]) - _d(totals.get("removal_logistics")))  # без вывоза со склада
             shop = Logistics(_unit(logistics, qty), "shop", days, qty)
             back = str(_d(totals.get("returns")) + _d(un.get("returns")))
@@ -390,7 +390,7 @@ async def load_logistics(
         storage, capped = storage_per_sale(storage_total, qty, days, cap_days)
         facts[offer] = Facts(
             days=days, qty=qty, returns=ps.returns, storage=storage, storage_cap_days=cap_days if capped else None,
-            ads_pct=_share(_d(item.get("ads")), _d(item.get("sales"))),
+            ads_pct=_share(_d(item.get("ads")), _d(item.get("full_sales") or item.get("sales"))),
             not_bought=trips.not_bought, returned=trips.returned,
             buyout_pct=Decimal(item["buyout_pct"]) if item.get("buyout_pct") is not None else None,
             trips=trips, per_sale=ps, storage_total=storage_total, removal=removal,

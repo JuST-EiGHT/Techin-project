@@ -17,8 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.engine import accrual_types
+from app.engine.product_pnl import POINTS
+from app.integrations.xlsx.common import norm
 from app.integrations.xlsx.parsers.base import MISSING_COST_WARNING
 from app.models.accrual import SOURCE_API, SOURCE_XLSX, Accrual, AccrualDay, AccrualType
+from app.models.posting import Posting, PostingItem
 from app.models.product import Product
 from app.models.report import Report
 from app.schemas.report import ArticleSales, MissingCost, NormalizedReportData
@@ -181,6 +184,27 @@ async def posting_offers(db: AsyncSession, user_id: uuid.UUID, numbers: set[str]
     for number, offer, product_offer in res.tuples():
         if offer or product_offer:
             out.setdefault(number, set()).add(offer or product_offer)
+    return out
+
+
+async def order_prices(db: AsyncSession, user_id: uuid.UUID, lines: list[Line]) -> dict[tuple[str, str], Decimal]:
+    """(Номер отправления, артикул) → цена продавца за штуку в заказе, до скидки Ozon — для продаж без «Баллов за
+    скидки»: с 1.12.2026 скидка баллами не возвращается и в начислениях остаётся только цена покупателя."""
+    sold = {ln.posting_number for ln in lines if ln.posting_number and is_revenue(ln)}
+    sold -= {ln.posting_number for ln in lines if norm(ln.type_name) == POINTS}
+    out: dict[tuple[str, str], Decimal] = {}
+    numbers = sorted(sold)
+    for i in range(0, len(numbers), 5000):  # у PostgreSQL предел параметров запроса
+        res = await db.execute(
+            select(Posting.posting_number, PostingItem.offer_id, Product.offer_id, PostingItem.price)
+            .join(PostingItem, PostingItem.posting_id == Posting.id)
+            .outerjoin(Product, Product.id == PostingItem.product_id)
+            .where(Posting.user_id == user_id, Posting.posting_number.in_(numbers[i:i + 5000]),
+                   PostingItem.price.is_not(None))
+        )
+        for number, offer, product_offer, price in res.tuples():
+            if offer or product_offer:
+                out[(number, product_offer or offer)] = Decimal(price)
     return out
 
 

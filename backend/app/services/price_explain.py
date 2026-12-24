@@ -136,7 +136,8 @@ def _ad(ctx: PricingContext, inputs: Inputs, price: Decimal, amount: Decimal) ->
     if f is not None and inputs.ad_own_pct is not None and inputs.ad_shared_pct is not None:
         return (f"По начислениям за {f.days} дн.: реклама товара («Звёздные товары» и др.) — {_p(inputs.ad_own_pct)} его "
                 f"продаж, реклама без товара (оплата за клик и за заказ — Ozon начисляет её по кампании) — "
-                f"{_p(inputs.ad_shared_pct)} продаж магазина, делим по доле в продажах. {calc_text}")
+                f"{_p(inputs.ad_shared_pct)} продаж магазина, делим по доле в продажах. Продажи — по вашей цене, до "
+                f"скидки Ozon. {calc_text}")
     if src.startswith("средняя"):
         return f"Товар не продавался — вся реклама магазина за {ctx.shop_facts.days} дн. ÷ его продажи. {calc_text}"
     return f"Данных о продажах ещё нет — настройка «Реклама, % — если данных Ozon нет». {calc_text}"

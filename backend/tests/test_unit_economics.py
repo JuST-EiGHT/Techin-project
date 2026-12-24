@@ -423,3 +423,64 @@ async def test_writeoff_in_price_and_shop_year_cached(client, tokens, sessions):
     assert "вернули 1 из 4 проданных" in e["writeoff"] and "с учётом магазина за год" in e["writeoff"]
     assert "Невыкуп возвращается целым" in e["writeoff"]
     assert calls.count(pricing.LONG_DAYS - 1) == 1  # год — один раз за сутки, хотя кэш P&L сбросили
+
+
+# ── доля рекламы — от полной цены продавца (правка 24.12.2026) ──
+def _line(kind, amount, posting, qty=1):
+    return LineIn(DAY, kind, D(amount), qty, "A", "", "", posting)
+
+
+def test_ad_share_base_is_full_price():
+    """С 1.12.2026 Ozon не возвращает скидку баллами: в начислениях — цена покупателя. Эталоны — продажи владельца
+    (`admin.sh price-check`): «Звёздные товары» — 1,5 % цены продавца и до, и после отмены баллов."""
+    prices = {("P-6204", "A"): D(1228), ("P-6001", "A"): D(1189), ("P-OLD", "A"): D(1228)}
+
+    def share(lines, order_prices=prices):
+        row = compute(lines, {}, lambda *_: None, True, D(1), None, order_prices).rows[0]
+        return row.full_sales, (-row.ads / row.full_sales * 100).quantize(D("0.01")), row
+
+    new = [_line("Сумма реализации", "714", "P-6204"), _line("Программы партнёров", "7.14", "P-6204"),
+           _line("Звёздные товары", "-18.42", "P-6204")]
+    deep = [_line("Сумма реализации", "495.24", "P-6001"), _line("Программы партнёров", "4.95", "P-6001"),
+            _line("Звёздные товары", "-17.84", "P-6001")]
+    old = [_line("Сумма реализации", "706.60", "P-OLD"), _line("Баллы за скидки", "514.33", "P-OLD"),
+           _line("Программы партнёров", "7.07", "P-OLD"), _line("Звёздные товары", "-18.42", "P-OLD")]
+    assert share(new)[:2] == (D(1228), D("1.50")) and share(deep)[:2] == (D(1189), D("1.50"))
+    assert share(old)[:2] == (D("1228.00"), D("1.50"))
+    full, pct, row = share(new + deep + old)  # окно с ноябрём и декабрём
+    assert (full, pct) == (D("3645.00"), D("1.50"))
+    # выручка, «продажи» и прибыль не меняются — только основа доли рекламы
+    before = compute(new + deep + old, {}, lambda *_: None, True, D(1)).rows[0]
+    assert (row.revenue, row.sales, row.total) == (before.revenue, before.sales, before.total)
+    # заказа нет — остаётся сумма начислений; цена в заказе ниже начислений её не уменьшает
+    assert share(new, {})[0] == D("721.14") and share(new, {("P-6204", "A"): D(500)})[0] == D("721.14")
+
+
+async def test_ad_share_uses_order_price(client, tokens, sessions):
+    """Цена из заказа находит продажу по номеру отправления и артикулу — доля и своя, и общая реклама, в расчёте цены."""
+    from app.models.posting import Posting, PostingItem
+
+    uid = await user_id_of(client, tokens)
+    p = await seed(sessions, uid)
+    c, day = p["C"], today_msk() - timedelta(days=2)  # C раньше не продавался
+    async with sessions() as db:
+        await add_accrual(db, uid, "Сумма реализации", "714", day, c, posting="N-1")
+        await add_accrual(db, uid, "Программы партнёров", "7.14", day, c, posting="N-1")
+        await add_accrual(db, uid, "Звёздные товары", "-18.42", day, c, posting="N-1")
+        await add_accrual(db, uid, "Оплата за клик", "-193.20", day, qty=0)
+        now = datetime.now(timezone.utc)
+        post = Posting(user_id=uid, scheme="FBO", posting_number="N-1", status="delivered", day=day, ordered_at=now,
+                       synced_at=now)
+        post.items = [PostingItem(offer_id=c.offer_id, product_id=c.id, quantity=1, price=D(1228))]
+        db.add(post)
+        await db.commit()
+    await pnl_cache.invalidate(uid)
+    d = await calc(client, tokens, c.id)
+    f = d["inputs"]["facts"]
+    # своя: 18,42 / 1228; общая: 193,20 / (4 × 459 + 2 × 400 + 1228 = 3864)
+    assert (D(f["ad_own_pct"]), D(f["ad_shared_pct"]), D(d["inputs"]["ad_pct"])) == (D("1.50"), D("5.00"), D("6.50"))
+    assert "до скидки Ozon" in d["result"]["explain"]["ad"]
+    # заданный продавцом процент по-прежнему главнее статистики
+    r = await client.put(f"/api/v1/price/extras/{c.id}", json={"ad_pct": "10"}, headers=auth(tokens))
+    assert r.status_code == 200, r.text
+    assert D((await calc(client, tokens, c.id))["inputs"]["ad_pct"]) == 10
