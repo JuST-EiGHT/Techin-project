@@ -16,7 +16,7 @@ from app.services.sync.finance import MSK
 from tests.test_pricing import user_id_of
 
 NOW = datetime(2026, 10, 16, 9, 0, tzinfo=timezone.utc)  # 12:00 по Москве
-COST = D("200.08")  # 164 ₽ × 1,22 → не ниже 210,08 ₽
+COST = D("200.08")  # 164 ₽ × 1,22 → не ниже 400,16 ₽ (× 2, решение владельца 18.12.2026; было × 1,05)
 
 
 def item(**kw) -> PriceCheck:
@@ -36,7 +36,7 @@ def has(texts: list[str], part: str) -> bool:
 
 def test_limits_are_hard_constants():
     # §8: пользователь их не меняет — у проверяющего нет других параметров, кроме режима и времени
-    assert (ps.MAX_CHANGE_PCT, ps.COST_FLOOR, ps.PAUSE) == (D(20), D("1.05"), timedelta(hours=1))
+    assert (ps.MAX_CHANGE_PCT, ps.COST_FLOOR, ps.PAUSE) == (D(20), D(2), timedelta(hours=1))
     assert (ps.CONFIRM_ABOVE, ps.CONFIRM_WORD_ABOVE, ps.CONFIRM_WORD, ps.MAX_PRODUCTS) == (10, 50, "ПОДТВЕРЖДАЮ", 500)
     assert (ps.OZON_BATCH, ps.OZON_BATCH_PAUSE_SEC, ps.ROLLBACK_MAX_AGE) == (100, 2, timedelta(days=7))
     assert (ps.ANOMALY_COMMISSION_PCT, ps.MEDIAN_DAYS, ps.MEDIAN_DEVIATION_PCT) == (D(90), 30, D(50))
@@ -52,7 +52,7 @@ def test_limits_are_hard_constants():
 def test_change_within_limits():
     r = check(new_price=D("1150"))
     assert r.ok and r.warnings == []
-    assert (r.change_pct, r.floor, r.allowed_from, r.allowed_to) == (D("15.0"), D("210.08"), D("800.00"), D("1200.00"))
+    assert (r.change_pct, r.floor, r.allowed_from, r.allowed_to) == (D("15.0"), D("400.16"), D("800.00"), D("1200.00"))
 
 
 def test_change_not_more_than_20_pct():
@@ -65,11 +65,11 @@ def test_change_not_more_than_20_pct():
     assert not check(new_price=D("1200.01")).ok
 
 
-def test_not_below_cost_with_vat_plus_5_pct():
-    r = check(current_price=D("250"), new_price=D("210.08"))  # ровно себестоимость с НДС × 1,05
-    assert r.ok and (r.allowed_from, r.allowed_to) == (D("210.08"), D("300.00"))  # −20 % = 200 — ниже нельзя
-    r = check(current_price=D("250"), new_price=D("210.07"))
-    assert has(r.errors, "ниже себестоимости с НДС + 5 % (210,08 ₽)")
+def test_not_below_cost_with_vat_x2():
+    r = check(current_price=D("480"), new_price=D("400.16"))  # ровно себестоимость с НДС × 2
+    assert r.ok and (r.allowed_from, r.allowed_to) == (D("400.16"), D("576.00"))  # −20 % = 384 — ниже нельзя
+    r = check(current_price=D("480"), new_price=D("400.15"))
+    assert has(r.errors, "ниже себестоимости с НДС × 2 (400,16 ₽)")
     # себестоимости нет — не проверить, значит нельзя (правило 5)
     r = check(cost_with_vat=None)
     assert not r.ok and has(r.errors, "Нет себестоимости")
@@ -116,7 +116,7 @@ def test_min_price():
     assert has(check(new_price=None, new_min_price=D("1000")).errors, "должна быть ниже цены")
     assert has(check(new_price=None, new_min_price=D("400")).errors, "меньше половины цены")
     r = check(current_price=D("300"), new_price=None, new_min_price=D("200"))
-    assert has(r.errors, "Минимальная цена ниже себестоимости с НДС + 5 %")
+    assert has(r.errors, "Минимальная цена ниже себестоимости с НДС × 2")
     # новая цена ниже уже стоящей в Ozon минимальной — Ozon не примет
     r = check(current_min_price=D("900"), new_price=D("850"))
     assert has(r.errors, "Минимальная цена (900,00 ₽) должна быть ниже цены (850,00 ₽)") and has(r.errors, "Снизьте")
@@ -133,8 +133,8 @@ def test_below_old_price():
     assert check(current_old_price=D(0), new_price=D("1150")).ok  # 0 — зачёркнутой нет
     r = check(current_old_price=D("1150"), new_price=D("1250"))
     assert has(r.errors, "от 800,00 ₽ до 1 149,99 ₽")
-    r = check(current_old_price=D("700"), new_price=D("900"), current_price=D("690"), cost_with_vat=D("700"))
-    assert has(r.errors, "нет цены не ниже себестоимости с НДС + 5 % и ниже цены до скидки")
+    r = check(current_old_price=D("700"), new_price=D("900"), current_price=D("690"), cost_with_vat=D("350"))
+    assert has(r.errors, "нет цены не ниже себестоимости с НДС × 2 и ниже цены до скидки")
 
 
 def rollback(**kw) -> Rollback:
@@ -174,9 +174,9 @@ def test_rollback_of_min_price_only():
 
 
 def test_rollback_still_checks_cost_floor():
-    # себестоимость с тех пор выросла: 1000 ₽ ниже себестоимости с НДС × 1,05 — откат нельзя
-    r = check(current_price=D("800"), new_price=D("1000"), cost_with_vat=D("1000"), rollback=rollback())
-    assert has(r.errors, "ниже себестоимости с НДС + 5 % (1 050,00 ₽)")
+    # себестоимость с тех пор выросла: 1000 ₽ ниже себестоимости с НДС × 2 — откат нельзя
+    r = check(current_price=D("800"), new_price=D("1000"), cost_with_vat=D("510"), rollback=rollback())
+    assert has(r.errors, "ниже себестоимости с НДС × 2 (1 020,00 ₽)")
 
 
 def test_request_limits_and_confirmation():

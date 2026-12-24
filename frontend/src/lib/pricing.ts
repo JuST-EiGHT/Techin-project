@@ -206,7 +206,7 @@ export type PricePreview = {
   min_price_ozon: string | null
   change_pct: string | null
   change_rub: string | null
-  floor: string | null // ниже нельзя: себестоимость с НДС × 1,05
+  floor: string | null // ниже нельзя: себестоимость с НДС × 2
   allowed_from: string | null // что можно за один раз
   allowed_to: string | null
   next_change_at: string | null

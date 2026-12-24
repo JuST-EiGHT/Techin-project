@@ -165,7 +165,7 @@ def test_raise_continues_and_waits_interval():
 
 
 # ── эталон 2: подшипник, α = 0,675, β = 1 000 ──
-E2 = lad.Econ(D("0.675"), D(1000), target_margin=D(20), low_margin=D(10), cost_floor=D("896.70"))
+E2 = lad.Econ(D("0.675"), D(1000), target_margin=D(20), low_margin=D(10), cost_floor=D("1708.00"))  # 854 × 2
 H = promo("H", (28, 11), (6,), 1900, freeze=(30, 11), title="Скидка недели", participating=True,
           current_price=D(1850))
 A2 = promo("A", (5,), (15,), 2400, freeze=(10,), title="Распродажа недели")
@@ -182,7 +182,7 @@ def test_thresholds_example2():
     th = lad.thresholds(E2, S)
     assert (th.breakeven, th.floor, th.target, th.anchor) == (D("1481.49"), D("1739.14"), D("2105.27"),
                                                              D("2168.43"))
-    assert th.floor_by == "margin"  # себестоимость × 1,05 = 896,70 — ниже
+    assert th.floor_by == "margin"  # себестоимость с НДС × 2 = 1 708 (до 18.12 — × 1,05 = 896,70) — ниже
 
 
 def test_steps_example2_every_threshold():

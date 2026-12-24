@@ -359,6 +359,7 @@ async def test_partial_failure_and_dependent_skip(sessions, client, tokens, ozon
 
 
 async def test_raise_price_inside_outside_action(sessions, client, tokens, ozon):
+    ozon.actions[G]["title"] = "Весенняя скидка"  # своя цена в акции: в бустингах лесенка цену не отправляет (9.2b)
     env = await ready(sessions, client, tokens, ozon)
     plan = await save(client, tokens, env, [A, B])
     pv = await preview(client, tokens, env, [(2001, "update", G)])
@@ -413,6 +414,7 @@ async def test_protective_raise_with_old_price(sessions, client, tokens, ozon):
 
 
 async def test_reminders_in_notifications(sessions, client, tokens, ozon):
+    ozon.actions[G]["title"] = "Весенняя скидка"  # своя цена в акции (9.2b)
     env = await ready(sessions, client, tokens, ozon)
     await save(client, tokens, env, [A, B])
     async with sessions() as db:
@@ -423,7 +425,7 @@ async def test_reminders_in_notifications(sessions, client, tokens, ozon):
     assert kinds == ["join", "join", "update"]
     r = (await client.get("/api/v1/anomalies", params={"section": "ladder"}, headers=auth(tokens))).json()
     assert {i["link"] for i in r["items"]} == {f"/dashboard/products/promotions/ladder?product={env['p'][2001]}"}
-    assert any(i["title"].startswith("Подшипник LAD-6001: Поднять цену в «Скидка на сток»") for i in r["items"])
+    assert any(i["title"].startswith("Подшипник LAD-6001: Поднять цену в «Весенняя скидка»") for i in r["items"])
     # лесенку закрыли — напоминания уходят
     await client.post(f"{L}/products/{env['p'][2001]}/close", json={}, headers=auth(tokens))
     async with sessions() as db:

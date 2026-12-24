@@ -32,8 +32,9 @@ C = promo("C", "Новогодний максимальный бустинг: у
 G = promo("G", "Новогодний супербустинг", (2026, 12, 10), (2027, 1, 12), 1252, 10)
 F = promo("F", "Супербустинг с дополнительными скидками", (2026, 12, 16), (2026, 12, 21), 1265, 16)
 ALL = [A, B, C, G, F]
-PLAN3 = [lad.Choice("A", price=D(1230), days=7), lad.Choice("B", order=1, price=D(1215)),
-         lad.Choice("C", order=2, price=D(1205)), lad.Choice("F", order=4), lad.Choice("G", order=5)]
+# план версии 3 — в порядке ступеней (правка 17.12: место — во всей цепочке, якорь — первое)
+PLAN3 = [lad.Choice("A", order=1, price=D(1230), days=7), lad.Choice("B", order=2, price=D(1215)),
+         lad.Choice("C", order=3, price=D(1205)), lad.Choice("F", order=4), lad.Choice("G", order=5)]
 
 
 def build(choices, promos=ALL, price=PRICE):
@@ -61,10 +62,10 @@ def test_in_ozon_steps_queue_by_days_and_order():
 
 def test_days_and_order_move_in_ozon_steps():
     """Якорь 3 дня — всё сдвигается раньше; «усиление» поставлено раньше «Новогоднего» — его очередь 17.12."""
-    short = dates(build([lad.Choice("A", price=D(1230), days=3), *PLAN3[1:]])[0])
+    short = dates(build([lad.Choice("A", order=1, price=D(1230), days=3), *PLAN3[1:]])[0])
     assert short["A"][2] == date(2026, 12, 12) and short["B"][1] == date(2026, 12, 13)
     assert short["F"][1:3] == (date(2026, 12, 19), date(2026, 12, 21))  # теперь помещается
-    swapped = dates(build([PLAN3[0], lad.Choice("B", order=2, price=D(1215)), lad.Choice("C", order=1, price=D(1205)),
+    swapped = dates(build([PLAN3[0], lad.Choice("B", order=3, price=D(1215)), lad.Choice("C", order=2, price=D(1205)),
                            *PLAN3[3:]])[0])
     assert swapped["C"][1:3] == (date(2026, 12, 17), date(2026, 12, 19))
     assert swapped["B"][1:3] == (date(2026, 12, 20), date(2026, 12, 22))
@@ -78,7 +79,7 @@ def test_lowering_in_ozon_step_waits_for_its_turn():
     assert t.enter_day == date(2026, 12, 20) and t.exit_day == date(2026, 12, 22) and not t.ready(NOW)
     assert "Её очередь — с 20.12" in t.reason
     # якорь 3 дня — очередь «усиления» уже идёт: снизить сейчас
-    _, todo, _ = build([lad.Choice("A", price=D(1230), days=3), *PLAN3[1:]])
+    _, todo, _ = build([lad.Choice("A", order=1, price=D(1230), days=3), *PLAN3[1:]])
     assert todo[0].key == "C" and todo[0].ready(NOW) and todo[0].enter_from is None
 
 
@@ -86,7 +87,7 @@ def test_in_ozon_cheaper_than_active_step_is_raised_until_its_turn():
     """Ступень в Ozon по 1 150 ₽, а её очередь — 20.12: покупатель видит её цену раньше времени — поднять до цены идущей
     ступени (1 214,99 ₽: не выше цены без скидок), в свой день — цена ступени."""
     cheap = promo("C", C.title, (2026, 12, 7), (2027, 1, 12), 1265, 7, cur=1150)
-    steps, todo, th = build([lad.Choice("A", days=7), lad.Choice("B", order=1), lad.Choice("C", order=2)],
+    steps, todo, th = build([lad.Choice("A", order=1, days=7), lad.Choice("B", order=2), lad.Choice("C", order=3)],
                             promos=[A, B, cheap], price=D(1300))
     hold = next(t for t in todo if t.key == "C")
     assert hold.kind == lad.UPDATE and hold.hold and hold.ready(NOW)
@@ -99,12 +100,12 @@ def test_in_ozon_cheaper_than_active_step_is_raised_until_its_turn():
     assert days[date(2026, 12, 19)].price == b.price and days[date(2026, 12, 20)].price == c.price
     # Ozon не даёт поднять (цена входа ниже) — из бустинга выводят в кабинете
     low = promo("C", C.title, (2026, 12, 7), (2027, 1, 12), 1160, 7, cur=1150)
-    _, todo, _ = build([lad.Choice("A", days=7), lad.Choice("B", order=1), lad.Choice("C", order=2)],
+    _, todo, _ = build([lad.Choice("A", order=1, days=7), lad.Choice("B", order=2), lad.Choice("C", order=3)],
                        promos=[A, B, low], price=D(1300))
     assert next(t for t in todo if t.key == "C").kind == lad.CABINET
     # заморожена — ждать
     frozen = promo("C", C.title, (2026, 12, 7), (2027, 1, 12), 1265, 7, cur=1150, freeze=at(2026, 12, 15))
-    _, todo, _ = build([lad.Choice("A", days=7), lad.Choice("B", order=1), lad.Choice("C", order=2)],
+    _, todo, _ = build([lad.Choice("A", order=1, days=7), lad.Choice("B", order=2), lad.Choice("C", order=3)],
                        promos=[A, B, frozen], price=D(1300))
     assert next(t for t in todo if t.key == "C").kind == lad.WAIT
 

@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import price_calculator as calc
 from app.engine import promo_ladder as lad
+from app.engine.limit_price import is_common_price
 from app.engine.products import positive
 from app.engine.promotions import is_boosting
 from app.integrations.ozon.client import OzonClient
@@ -162,6 +163,7 @@ def to_promo(promo: Promotion, row: PromotionProduct) -> lad.Promo:
         freeze=utc(promo.freeze_date), max_price=positive(row.max_action_price), participating=row.is_active,
         current_price=positive(row.action_price) if row.is_active else None, whole_stock=promo.whole_stock,
         boosting=is_boosting(promo.title, promo.action_type),
+        common_price=is_common_price(promo.title, promo.action_type),
         since=utc(row.first_seen_at) if row.is_active else None,
         manual=row.is_active and not row.added_automatically,
     )
@@ -282,7 +284,10 @@ class Plan:
 
 
 def saved_choices(data: ProductData) -> list[lad.Choice]:
-    return [lad.Choice(str(s.promotion_id), s.owner_order, s.owner_price, s.owner_days) for s in data.saved_steps]
+    # до правки 17.12 место было только у усиливающих (номер среди них), у якоря — нет: такой план — порядок по умолчанию
+    full = all(st.owner_order is not None for st in data.saved_steps)
+    return [lad.Choice(str(st.promotion_id), st.owner_order if full else None, st.owner_price, st.owner_days)
+            for st in data.saved_steps]
 
 
 def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.Choice] | None = None) -> Plan:
@@ -303,6 +308,12 @@ def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.C
         if data.version is not None:  # сохранённый план: не сделанные ступени держат свои цены, пока они допустимы
             planned = {str(st.promotion_id): st.price for st in data.saved_steps if st.price is not None}
     steps = lad.plan(data.promos, choices, data.price, th, data.econ, s, now, data.on_hand, planned)
+    # правка 17.12: порядок плана — явно, местом в цепочке (сохраняется и уходит на экран): порядок по умолчанию
+    # считается от сегодняшнего дня и не должен перестраивать план, по которому уже входят в акции
+    own = {c.key: c for c in choices}
+    choices = [lad.Choice(st.promo.key, n, own[st.promo.key].price if st.promo.key in own else None,
+                          own[st.promo.key].days if st.promo.key in own else None)
+               for n, st in enumerate(steps, start=1)]
     keys = {st.promo.key for st in steps}
     outside = [p for p in data.promos if p.participating and p.key not in keys]
     todo = lad.todos(steps, outside, data.price, data.old_price, th, data.econ, s, now, data.raise_state)
@@ -383,18 +394,18 @@ async def save(db: AsyncSession, user_id: uuid.UUID, product_id: uuid.UUID, choi
             raise LadderError(409, "У товара уже есть открытая лесенка — обновите страницу.") from exc
         reason, no = CREATED, 1
     else:
-        same = [(c.key, c.order, c.price) for c in choices] == [(c.key, c.order, c.price)
-                                                              for c in saved_choices(data)]
+        same = [(c.key, c.order, c.price) for c in plan.choices] == [(c.key, c.order, c.price)
+                                                                   for c in saved_choices(data)]
         reason = RECALCULATED if same else EDITED
         no = (data.version.no + 1) if data.version else 1
     version = PromoLadderVersion(
         id=uuid.uuid4(), ladder_id=ladder.id, no=no, created_at=now, reason=reason,
         settings={k: str(v) for k, v in settings_dict(ctx.settings).items()},
-        basis=plan_basis(data, [c.key for c in choices]), note=(note or "").strip() or None,
+        basis=plan_basis(data, [c.key for c in plan.choices]), note=(note or "").strip() or None,
     )
     db.add(version)
     await db.flush()  # версия — раньше ступеней: в Postgres внешний ключ ступени проверяется сразу (в SQLite тестов — нет)
-    order = {c.key: c.order for c in choices}
+    order = {c.key: c.order for c in plan.choices}  # правка 17.12: место каждой ступени — явно
     for st in plan.steps:
         db.add(PromoLadderStep(
             id=uuid.uuid4(), version_id=version.id, promotion_id=uuid.UUID(st.promo.key), group_no=st.group,
@@ -503,6 +514,10 @@ def early_warning(plan: Plan, todo: lad.Todo, now: datetime) -> str:
 
 
 # ── отправка ──
+COMMON_PRICE = ("Не отправляем: в «Эластичном» и «Максимальном бустинге» у товара одна предельная цена на все акции — эта "
+                "ступень изменила бы её везде. Меняйте цену товара в «Ценах».")
+
+
 @dataclass(frozen=True)
 class Item:
     product_id: uuid.UUID
@@ -633,6 +648,8 @@ async def _preview_one(db: AsyncSession, client: OzonClient, user_id: uuid.UUID,
         row.status, row.errors, row.warnings = BLOCKED, [*errors, *texts], warnings or None
         return row
 
+    if todo is not None and todo.locked:
+        return block(COMMON_PRICE)
     if todo is None or not todo.sendable:
         return block("Этого действия сейчас нет в «Что сделать» — обновите страницу: данные могли измениться.")
     if todo.due_at is not None and todo.due_at > now:
@@ -813,6 +830,8 @@ async def _send(db: AsyncSession, user_id: uuid.UUID, r: PromoLadderAction, requ
     """Сверить Ozon с предпросмотром и отправить действие путём 4.3 или 6.2. (итог, текст)"""
     product = await db.get(Product, r.product_id)
     promo = await db.get(Promotion, r.promotion_id) if r.promotion_id else None
+    if promo is not None and is_common_price(promo.title, promo.action_type):
+        return REJECTED, COMMON_PRICE  # предпросмотр сделан до 9.2b
     ctx = await load(db, user_id, [product.id])
     data = ctx.products[product.id]
     try:
