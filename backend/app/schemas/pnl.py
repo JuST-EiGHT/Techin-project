@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from app.schemas.report import MissingCost, PnLOut
+from app.schemas.report import MissingCost, OzonPrice, PnLOut
 
 Source = Literal["auto", "xlsx", "api"]
 DataSource = Literal["xlsx", "api", "mixed", "none"]
@@ -70,6 +70,7 @@ class BusinessExpenses(BaseModel):
 class StatementType(BaseModel):
     name: str
     amount: Decimal
+    pct: Decimal | None
 
 
 class StatementRow(BaseModel):
@@ -78,7 +79,7 @@ class StatementRow(BaseModel):
     title: str
     amount: Decimal | None  # + доход, − расход; null — не посчитать (налог не задан)
     kind: Literal["line", "subtotal", "total"]
-    pct: Decimal | None  # % от выручки
+    pct: Decimal | None  # % от полной цены продаж (неизвестна — от выручки); прибыль — всегда от выручки
     types: list[StatementType]  # статьи начислений Ozon в строке
     categories: list[BusinessCategory]  # статьи расходов бизнеса
 
@@ -110,6 +111,7 @@ class PeriodPnL(BaseModel):
     revenue_base: Decimal | None
     cost_sales: Decimal | None  # себестоимость проданного без НДС
     by_type: dict[str, Decimal]
+    ozon_price: OzonPrice | None = None  # полная цена продаж — база процентов трат; null — неизвестна
     missing_cost: list[MissingCost]
     pnl: PnLOut | None  # null — данных нет
     warnings: list[str]

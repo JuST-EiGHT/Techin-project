@@ -106,6 +106,9 @@ class Statement:
         return (self.net / self.revenue * 100).quantize(CENT, ROUND_HALF_UP)
 
 
+PROFIT_ROWS = (PROFIT_OZON, PROFIT, NET)  # проценты — от выручки (маржа), у остальных строк — от полной цены
+
+
 def ozon_rows(by_type: dict[str, Decimal]) -> list[Row]:
     """Начисления Ozon по статьям → строки P&L в порядке отчёта; пустых строк нет."""
     rows: dict[str, Row] = {}

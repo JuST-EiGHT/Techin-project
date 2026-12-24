@@ -276,7 +276,7 @@ export default function ReportPage({ params }: { params: { id: string } }) {
           <MissingCostTable items={report.summary.missing_cost} />
           <Warnings items={[...report.summary.warnings, ...pnlWarnings(report)]} />
           <ArticlesTable byArticle={report.summary.by_article} units={accrual ? units : undefined} />
-          <ByTypeTable byType={report.summary.by_type} revenue={report.revenue_base} share={report.pnl.by_type_pct} />
+          <ByTypeTable byType={report.summary.by_type} revenue={report.revenue_base} price={report.summary.ozon_price} share={report.pnl.by_type_pct} />
         </>
       )}
     </div>

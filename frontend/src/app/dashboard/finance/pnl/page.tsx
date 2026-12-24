@@ -24,6 +24,7 @@ import {
 import {
   type FiguresData,
   MissingCostTable,
+  type OzonPrice,
   type PnL,
   PnLFigures,
   PnLTable,
@@ -51,6 +52,7 @@ type PeriodPnL = {
   revenue_base: string | null
   cost_sales: string | null
   by_type: Record<string, string>
+  ozon_price: OzonPrice | null
   missing_cost: ReportSummary['missing_cost']
   pnl: PnL | null
   warnings: string[]
@@ -270,6 +272,7 @@ function PnLBody({
   manual,
   byType,
   revenue,
+  price,
   manualBlock,
   paramsBlock,
   days,
@@ -283,6 +286,7 @@ function PnLBody({
   manual: boolean
   byType: Record<string, string>
   revenue: string | null
+  price: OzonPrice | null
   manualBlock: React.ReactNode
   paramsBlock: React.ReactNode
   days: DayPnL[] | null
@@ -305,13 +309,13 @@ function PnLBody({
           <details className="rounded-xl border border-line bg-card shadow-card" data-testid="by-type-details">
             <summary className="cursor-pointer px-5 py-4 text-sm text-muted hover:text-fg">Начисления Ozon по типам — как в отчёте</summary>
             <div className="border-t border-line pt-2">
-              <PnLTable byType={byType} pnl={figures.pnl} revenue={revenue} manual={manual} />
+              <PnLTable byType={byType} pnl={figures.pnl} revenue={revenue} price={price} manual={manual} />
             </div>
           </details>
         </>
       ) : (
         <Panel flush title="Начисления по типам и P&amp;L" className="overflow-visible">
-          <PnLTable byType={byType} pnl={figures.pnl} revenue={revenue} manual={manual} />
+          <PnLTable byType={byType} pnl={figures.pnl} revenue={revenue} price={price} manual={manual} />
         </Panel>
       )}
       {days && <DayChart days={days} dayHref={dayProductsHref} moreHref={productsHref} />}
@@ -410,10 +414,11 @@ function PeriodView({
             pnl,
             final,
           }}
-          statement={st && <StatementTable statement={st} business={data.business} range={range} />}
+          statement={st && <StatementTable statement={st} business={data.business} range={range} price={data.ozon_price} />}
           manual={manual !== null}
           byType={data.by_type}
           revenue={data.revenue_base}
+          price={data.ozon_price}
           manualBlock={
             <ManualTotal
               auto={base}
@@ -632,6 +637,7 @@ function ReportView({ id, onClose, productsHref }: { id: string; onClose: () => 
         manual={r.manual_total !== null}
         byType={r.summary.by_type}
         revenue={r.revenue_base}
+        price={r.summary.ozon_price}
         manualBlock={
           <ManualTotal
             auto={r.auto_total}

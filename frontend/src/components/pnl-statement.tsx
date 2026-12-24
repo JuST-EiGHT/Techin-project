@@ -7,7 +7,7 @@ import Link from 'next/link'
 import { useState } from 'react'
 
 import { opsHref } from '@/components/planning/types'
-import { pctText, rub, rubSigned } from '@/components/reports'
+import { MarginNote, type OzonPrice, pctText, PctHead, PriceNote, RealCommission, rub, rubSigned } from '@/components/reports'
 import { HelpTip } from '@/components/ui'
 import { MARGIN, PROFIT } from '@/lib/profit-terms'
 
@@ -27,7 +27,7 @@ export type StatementRow = {
   amount: string | null
   kind: 'line' | 'subtotal' | 'total'
   pct: string | null
-  types: { name: string; amount: string }[]
+  types: { name: string; amount: string; pct?: string | null }[]
   categories: BusinessCategory[]
   /** Только во фронтенде: «· маржа после налога 12 %» у итоговой строки. */
   margin_title?: string
@@ -88,10 +88,15 @@ function Category({ c, range, depth }: { c: BusinessCategory; range: { from: str
   )
 }
 
-function Line({ row, range, hasBusiness = false }: { row: StatementRow; range: { from: string; to: string }; hasBusiness?: boolean }) {
+function Line({ row, range, price, hasBusiness = false }: {
+  row: StatementRow
+  range: { from: string; to: string }
+  price: OzonPrice | null
+  hasBusiness?: boolean
+}) {
   const term = termOf(row.key, hasBusiness)
   const detail = row.types.length > 1 || (row.types.length === 1 && row.types[0].name !== row.title) || row.categories.length > 0
-  const [open, setOpen] = useState(row.key === 'business')
+  const [open, setOpen] = useState(row.key === 'business' || row.key === 'commission') // комиссия и её возврат — сразу отдельно
   const sub = row.kind === 'subtotal'
   const total = row.kind === 'total'
   const net = total && row.amount !== null ? Number(row.amount) : null
@@ -120,16 +125,20 @@ function Line({ row, range, hasBusiness = false }: { row: StatementRow; range: {
               )}
             </span>
           )}
+          {row.key === 'commission' && <RealCommission price={price} />}
           {NOTES[row.key] && <span className="block text-xs font-normal text-faint">{NOTES[row.key]}</span>}
         </span>
-        <span className="whitespace-nowrap text-right text-xs tabular-nums text-muted sm:text-sm">{pctText(row.pct)}</span>
+        <span className="whitespace-nowrap text-right text-xs tabular-nums text-muted sm:text-sm">
+          {pctText(row.pct)}
+          {price && term && row.pct !== null && <MarginNote />}
+        </span>
         <Amount row={row} />
       </div>
       {open &&
         row.types.map((t) => (
           <div key={t.name} className={`${GRID} py-1 text-[13px] text-muted`} data-testid="statement-type">
             <span className="min-w-0 truncate pl-8">{t.name}</span>
-            <span />
+            <span className="whitespace-nowrap text-right text-xs tabular-nums">{t.pct == null ? '' : pctText(t.pct)}</span>
             <span className="text-right tabular-nums">{rubSigned(t.amount)}</span>
           </div>
         ))}
@@ -157,10 +166,11 @@ function NoBusiness() {
   )
 }
 
-export function StatementTable({ statement, business, range }: {
+export function StatementTable({ statement, business, range, price }: {
   statement: Statement
   business: BusinessExpenses | null
   range: { from: string; to: string }
+  price: OzonPrice | null // полная цена продаж — база процентов; null — неизвестна, проценты от выручки
 }) {
   const rows = statement.rows
   const at = rows.findIndex((r) => r.key === 'profit_ozon')
@@ -170,16 +180,18 @@ export function StatementTable({ statement, business, range }: {
     <section className="rounded-xl border border-line bg-card pb-3 shadow-card" data-testid="pnl-statement">
       <div className="flex flex-wrap items-baseline gap-x-3 px-5 pb-3 pt-4">
         <h2 className="text-base font-semibold">Прибыли и убытки</h2>
-        <span className="text-sm text-muted">% — от выручки; ▸ — из чего сложилась строка</span>
+        <span className="text-sm text-muted">▸ — из чего сложилась строка</span>
       </div>
       <div className="px-1 sm:px-2">
         <div className={`${GRID} rounded-md bg-soft/60 py-2 text-xs font-medium text-muted`}>
           <span>Статья</span>
-          <span className="text-right">%</span>
+          <span className="text-right">
+            <PctHead price={price} />
+          </span>
           <span className="text-right">Сумма</span>
         </div>
         {rows.slice(0, at + 1).map((r) => (
-          <Line key={r.key} row={r} range={range} hasBusiness={hasBusiness} />
+          <Line key={r.key} row={r} range={range} price={price} hasBusiness={hasBusiness} />
         ))}
         {business === null && <NoBusiness />}
         {rows.slice(at + 1).map((r) =>
@@ -188,6 +200,7 @@ export function StatementTable({ statement, business, range }: {
               key={r.key}
               row={{ ...r, margin_title: statement.margin === null ? undefined : `· ${MARGIN.after.label.toLowerCase()} ${pctText(statement.margin)}` }}
               range={range}
+              price={price}
               hasBusiness={hasBusiness}
             />
           ) : r.key === 'tax' && r.amount === null ? (
@@ -202,10 +215,11 @@ export function StatementTable({ statement, business, range }: {
               <span className="text-right text-muted">—</span>
             </div>
           ) : (
-            <Line key={r.key} row={r} range={range} hasBusiness={hasBusiness} />
+            <Line key={r.key} row={r} range={range} price={price} hasBusiness={hasBusiness} />
           ),
         )}
       </div>
+      <PriceNote price={price} />
       {business && (business.excluded.length > 0 || (loose && loose.count > 0)) && (
         <ul className="mx-4 mt-3 space-y-1 text-xs text-muted" data-testid="statement-business-notes">
           {business.excluded.length > 0 && (

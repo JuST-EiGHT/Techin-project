@@ -34,7 +34,6 @@ CENT = Decimal("0.01")
 REVENUE = accrual_types.REVENUE  # и «Сумма реализации» (новый формат Ozon) — accrual_types
 RETURN = accrual_types.RETURN
 SALES_TYPES = (*accrual_types.REVENUE_NAMES, "баллы за скидки", "программы партнеров")  # «Продажи» Ozon: по цене продавца
-COMMISSION_WORDS = ("вознаграждени",)  # вознаграждение за продажу, возврат вознаграждения
 RETURNS_WORDS = ("обратн", "невыкуп", "возврат")  # обратная логистика, обработка возвратов, отмен и невыкупов
 # возврат выручки, баллов и партнёрских выплат — сторона продаж, а не расход на возврат; компенсации — доход
 NOT_RETURNS_WORDS = ("выручк", "реализац", "балл", "партнерск", "программ", "компенсац", "возмещени")
@@ -53,7 +52,7 @@ def group_of(type_name: str) -> str:
     t = norm(type_name)
     if accrual_types.is_revenue(t):
         return "revenue"
-    if any(w in t for w in COMMISSION_WORDS):
+    if accrual_types.is_commission(t):
         return "commission"
     if any(w in t for w in RETURNS_WORDS) and not any(w in t for w in NOT_RETURNS_WORDS):
         return "returns"
