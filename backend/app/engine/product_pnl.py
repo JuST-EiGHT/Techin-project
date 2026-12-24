@@ -141,6 +141,15 @@ class ProductRow:
             return None
         return (profit / self.revenue * 100).quantize(CENT)
 
+    @property
+    def roi(self) -> Decimal | None:
+        """Рентабельность, %: прибыль / себестоимость — сколько заработал рубль, вложенный в товар. Себестоимости нет
+        или ничего не продано — None."""
+        profit = self.profit
+        if profit is None or not self.cost:
+            return None
+        return (profit / self.cost * 100).quantize(CENT)
+
 
 UNIT_FIELDS = ("commission", "logistics", "returns", "ads", "storage", "other", "total", "cost", "profit")
 

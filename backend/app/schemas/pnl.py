@@ -223,6 +223,7 @@ class ProductRow(BaseModel):
     cost_missing: bool
     profit: Decimal | None  # до налога: начислено Ozon − себестоимость
     margin: Decimal | None  # % от выручки
+    roi: Decimal | None = None  # рентабельность: прибыль / себестоимость, %
     by_type: dict[str, Decimal]
     per_unit: PerUnit | None = None  # штук не продано — null, а не 0
 

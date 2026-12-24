@@ -53,9 +53,10 @@ def test_attribution_cost_and_unallocated():
     )
     assert a.cost == Decimal("244.00") and a.profit == Decimal("456.00") and a.margin == Decimal("45.60")
     assert a.avg_price == Decimal("500.00")
+    assert a.roi == Decimal("186.89")  # 456 / 244: прибыль на рубль себестоимости
     assert rows["B"].cost == Decimal(200)  # у артикула своя ставка: без НДС
     x = rows["X"]
-    assert x.cost_missing and (x.cost, x.profit, x.margin) == (None, None, None)  # не 0 (правило 5)
+    assert x.cost_missing and (x.cost, x.profit, x.margin, x.roi) == (None, None, None, None)  # не 0 (правило 5)
     assert r.unallocated.total == Decimal(-58) and r.unallocated.multi_product == Decimal(-8)
     assert r.period_total == sum((row.total for row in r.rows), Decimal(0)) + r.unallocated.total
     # плательщик НДС с вычетом — себестоимость без НДС
@@ -275,3 +276,46 @@ async def test_reference_week_unit_economics_and_period_by_type(client, tokens):
     values = [Decimal(v) for v in by_type.values()]
     assert values == sorted(values)
 
+
+async def test_report_units_match_by_product(client, tokens):
+    """«Продажи по товарам» отчёта: прибыль на 1 шт., маржа и рентабельность — те же, что в «Прибыли по товарам» отчёта."""
+    async def units(report_id):
+        return await client.get(f"/api/v1/reports/{report_id}/units", headers=auth(tokens))
+
+    await import_reference_costs(client, tokens)
+    await set_profile(client, tokens, OWNER)
+    week = await upload(client, tokens, WEEK)
+    body = (await units(week["id"])).json()
+    assert body["cost_basis"] == "with_vat"
+    # 19 шт.: прибыль 3 166,22, выручка 10 487,05, себестоимость с НДС 5 215,50
+    assert body["items"]["6004-2RS.CM.SRL.NAC.TH"] == {"profit": "166.64", "margin": "30.19", "roi": "60.71"}
+    assert set(body["items"]) == set(week["summary"]["by_article"])  # ровно проданные товары, все
+    rows = {i["offer_id"]: i for i in (await by_product(client, tokens, report_id=week["id"], limit=500))["items"]}
+    for offer, u in body["items"].items():
+        assert (u["profit"], u["margin"], u["roi"]) == (rows[offer]["per_unit"]["profit"], rows[offer]["margin"], rows[offer]["roi"])
+    month = await upload(client, tokens, MONTH)  # реализация: удержаний Ozon по товарам нет — не 0, а отказ
+    r = await units(month["id"])
+    assert r.status_code == 400 and "нет удержаний Ozon по товарам" in r.json()["detail"]
+
+
+async def test_report_units_without_cost_are_null(client, tokens):
+    week = await upload(client, tokens, WEEK)  # справочник себестоимости пуст
+    items = (await client.get(f"/api/v1/reports/{week['id']}/units", headers=auth(tokens))).json()["items"]
+    assert items and all(u == {"profit": None, "margin": None, "roi": None} for u in items.values())
+
+
+async def test_report_units_use_report_vat(client, tokens):
+    """Поправка «НДС поставщика» этого отчёта действует и на товары — у которых нет своей ставки, как в P&L отчёта."""
+    offer = "6004-2RS.CM.SRL.NAC.TH"
+    csv_file = f"offer_id,cost_price\n{offer},225\n".encode()
+    r = await client.post("/api/v1/costs/import", params={"dry_run": False}, headers=auth(tokens),
+                          files={"file": ("costs.csv", csv_file, "text/csv")})
+    assert r.json()["counts"]["new"] == 1
+    week = await upload(client, tokens, WEEK)
+
+    async def roi():
+        return (await client.get(f"/api/v1/reports/{week['id']}/units", headers=auth(tokens))).json()["items"][offer]["roi"]
+
+    assert await roi() == "60.71"  # 22 %: 3 166,22 / 5 215,50
+    await client.patch(f"/api/v1/reports/{week['id']}", json={"vat_multiplier": "1"}, headers=auth(tokens))
+    assert await roi() == "96.06"  # без НДС: (8 381,72 − 4 275,00) / 4 275,00

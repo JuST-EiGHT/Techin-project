@@ -30,14 +30,16 @@ from app.schemas.report import (
     ReportDetail,
     ReportItem,
     ReportsPage,
+    ReportUnits,
     ReportUpdate,
 )
 from app.services import audit
-from app.services import ozon_reports
+from app.services import ozon_reports, product_pnl
 from app.services import reports as svc
 from app.services import bank as bank_svc
 from app.services.stores import get_current_store
 from app.services.costs import get_cost_provider
+from app.services.pnl_service import PnLRequestError
 from app.services.report_pnl import PnLContext, load_context, report_pnl, to_out
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -276,6 +278,16 @@ async def list_reports(
 @router.get("/{report_id}", response_model=ReportDetail)
 async def get_report(report_id: uuid.UUID, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
     return await _detail(db, await _owned(db, user, report_id))
+
+
+@router.get("/{report_id}/units", response_model=ReportUnits)
+async def get_report_units(report_id: uuid.UUID, user: User = Depends(get_current_store), db: AsyncSession = Depends(get_db)):
+    """Прибыль на 1 шт., маржа и рентабельность каждого проданного товара отчёта по начислениям — как в «Прибыли по
+    товарам». В отчёте о реализации нет удержаний Ozon по товарам — 400."""
+    try:
+        return await product_pnl.report_units(db, user.id, await _owned(db, user, report_id))
+    except PnLRequestError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
 
 
 @router.patch("/{report_id}", response_model=ReportDetail)
