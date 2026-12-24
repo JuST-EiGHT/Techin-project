@@ -211,9 +211,12 @@ def build(
     articles: dict[str, dict] = {}
     missing: dict[str, dict] = {}
     cost_with_vat: dict[date, Decimal] = {}
+    late_points = ZERO
     revenue_rows = rows_without_article = 0
     for ln in lines:
         by_type[ln.type_name] = by_type.get(ln.type_name, ZERO) + ln.amount
+        if accrual_types.is_late_points(ln.type_name, ln.day):
+            late_points += ln.amount
         if not is_revenue(ln):
             continue
         revenue_rows += 1
@@ -271,6 +274,7 @@ def build(
         revenue_base=sum((ln.amount for ln in lines if is_revenue(ln)), ZERO),
         cost_sales=sum((a["cost"] for a in articles.values()), ZERO),
         by_type=by_type,
+        late_points=late_points,
         by_article=by_article,
         missing_cost=[MissingCost(**m) for m in missing.values()],
         warnings=warnings,
