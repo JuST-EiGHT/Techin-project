@@ -414,6 +414,9 @@ async def price_check(db: AsyncSession, args, out, _ask) -> None:
                 f"невыкуп {ps.per_back}{' (средний по магазину)' if ps.per_back_shop else ''}; выкуп в расчёте "
                 f"{ps.buyout:.3f}, свой {ps.own_buyout:.3f}, магазина {ps.shop_buyout}; смешан с магазином: "
                 f"{'да' if ps.smoothed else 'нет'}")
+        share, how = ctx.income_share_for(product.offer_id)
+        out(f"   доход для налога: {share * 100:.1f} % вашей цены — {how} (продаж товара с 1.12.2026 с ценой в заказе: "
+            f"{f.income_qty if f else 0})")
         sf = ctx.shop_facts
         out(f"   магазин за {sf.days} дн.: продано {sf.qty}, возвраты на шт. {sf.returns}, хранение на шт. {sf.storage}, "
             f"реклама {sf.ads_pct} % (из неё без товара {sf.unattributed_ads_pct} %), хранение по отчёту: "

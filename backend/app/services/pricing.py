@@ -93,6 +93,8 @@ class Facts:
     per_sale: calc.PerSale | None = None
     storage_total: Decimal | None = None  # хранение товара за окно по отчёту, ₽
     removal: Decimal = Decimal(0)  # вывоз со склада за окно, ₽ — не вошёл в логистику на продажу (14.12.2026)
+    income_share: Decimal | None = None  # доход для налога, доля цены: продажи товара с 1.12.2026; None — их не было
+    income_qty: int = 0  # по скольким проданным штукам
     storage_cap_days: int | None = None  # 17.12: хранение на продажу упёрлось в потолок «не больше, чем за N дней»
 
 
@@ -109,6 +111,7 @@ class ShopFacts:
     unattributed_ads_pct: Decimal = Decimal(0)  # реклама без товара / продажи магазина
     storage_by_report: bool = False  # хранение в окне поделено по отчёту о размещении
     trips: calc.Trips | None = None  # отправки магазина за окно — выкуп магазина для товаров с малым числом отправок
+    income_share: Decimal | None = None  # доход для налога, доля цены: продажи магазина с 1.12.2026
     long: calc.Trips | None = None  # отправки магазина за год (LONG_DAYS) — доли выкупа и возвратов (18.12.2026)
 
 
@@ -151,6 +154,7 @@ class Inputs:
     ad_own_pct: Decimal | None = None  # из рекламы: своя у товара (по факту) и без товара (доля магазина)
     ad_shared_pct: Decimal | None = None
     writeoff_share: Decimal = Decimal(0)  # возвращённого после покупки на 1 продажу — его себестоимость списывается
+    income_share: Decimal = Decimal(1)  # доход для налога и НДС, доля цены (24.12.2026)
     sources: dict[str, str] = field(default_factory=dict)  # поле → «из Ozon», «из справочника», «ваше» …
     missing: list[str] = field(default_factory=list)
 
@@ -218,6 +222,17 @@ class PricingContext:
             return Decimal(shop.returned) / shop.sold, "по магазину за год — товар не продавался"
         return Decimal(0), "нет данных"
 
+    def income_share_for(self, offer_id: str) -> tuple[Decimal, str]:
+        """Доход для налога и НДС — доля вашей цены, которую платит покупатель (письмо ФНС, решение владельца 24.12.2026).
+        Продаж товара меньше MIN_TRIPS — с учётом магазина, как выкуп и возвраты; данных нет — вся цена, с запасом."""
+        own, shop = self.facts.get(offer_id), self.shop_facts.income_share
+        if own is None or own.income_share is None:
+            return (shop, "средняя по магазину") if shop is not None else (Decimal(1), "нет данных")
+        if own.income_qty >= calc.MIN_TRIPS or shop is None:
+            return own.income_share, "по продажам товара"
+        q = Decimal(own.income_qty)
+        return (q * own.income_share + (calc.MIN_TRIPS - q) * shop) / calc.MIN_TRIPS, "по товару с учётом магазина"
+
     def returns_for(self, offer_id: str) -> tuple[Decimal, str]:
         own, shop = self.facts.get(offer_id), self.shop_facts
         if own is not None:
@@ -273,6 +288,7 @@ class PricingContext:
         if returns is None:
             returns, sources["returns"] = self.returns_for(product.offer_id)
         writeoff, sources["writeoff"] = self.writeoff_for(product.offer_id)
+        income_share, sources["income_share"] = self.income_share_for(product.offer_id)
         other = ov.other if ov.other is not None else mine_or_all("other", own.other if own else None)
         if ov.other is not None:
             sources["other"] = "ваше значение"
@@ -298,7 +314,7 @@ class PricingContext:
             logistics=logistics, storage=storage or Decimal(0), other=other or Decimal(0),
             target_margin_pct=margin, price=price, extra_pct=extra, returns=returns, sources=sources, missing=missing,
             facts=self.facts.get(product.offer_id), ad_own_pct=ad_own, ad_shared_pct=ad_shared,
-            writeoff_share=writeoff,
+            writeoff_share=writeoff, income_share=income_share,
         )
 
     def params(self, inputs: Inputs) -> calc.PriceParams | None:
@@ -309,6 +325,7 @@ class PricingContext:
             acquiring_pct=inputs.acquiring_pct, ad_pct=inputs.ad_pct, logistics=inputs.logistics.per_unit,
             storage=inputs.storage, other=inputs.other, target_margin_pct=inputs.target_margin_pct, tax=self.tax,
             extra_pct=inputs.extra_pct, returns=inputs.returns, writeoff_share=inputs.writeoff_share,
+            income_share=inputs.income_share,
         )
 
     def product_params(self, product: Product) -> calc.PriceParams | None:
@@ -323,6 +340,12 @@ def _unit(amount: str | None, qty: int) -> Decimal:
 def _share(amount: Decimal, sales: Decimal) -> Decimal:
     """Расход в % от продаж: 0, если продаж в рублях нет."""
     return max(-amount / sales * 100, Decimal(0)).quantize(CENT, ROUND_HALF_UP) if sales > 0 else Decimal(0)
+
+
+def _income_share(row: dict) -> Decimal | None:
+    """Доход для налога ÷ полная цена по продажам с 1.12.2026; таких продаж нет — None, а не 0."""
+    full = _d(row.get("new_full"))
+    return _d(row.get("new_income")) / full if full > 0 else None
 
 
 def _d(value) -> Decimal:
@@ -369,6 +392,7 @@ async def load_logistics(
                 storage=_unit(str(_d(totals.get("storage")) + _d(un.get("storage"))), qty),
                 ads_pct=_share(_d(totals.get("ads")) + _d(un.get("ads")), sales),
                 unattributed_ads_pct=_share(_d(un.get("ads")), sales), storage_by_report=by_report,
+                income_share=_income_share(totals),
                 trips=_trips(qty, totals.get("not_bought", 0), totals.get("returned_qty", 0), logistics, back),
             )
     long = await shop_long_trips(db, user_id, today)
@@ -392,6 +416,7 @@ async def load_logistics(
             days=days, qty=qty, returns=ps.returns, storage=storage, storage_cap_days=cap_days if capped else None,
             ads_pct=_share(_d(item.get("ads")), _d(item.get("full_sales") or item.get("sales"))),
             not_bought=trips.not_bought, returned=trips.returned,
+            income_share=_income_share(item), income_qty=int(item.get("new_qty") or 0),
             buyout_pct=Decimal(item["buyout_pct"]) if item.get("buyout_pct") is not None else None,
             trips=trips, per_sale=ps, storage_total=storage_total, removal=removal,
         )

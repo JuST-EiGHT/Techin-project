@@ -109,6 +109,11 @@ class ProductRow:
     # продажи по полной цене продавца, до скидки Ozon: с 1.12.2026 Ozon не возвращает скидку баллами, и `sales` — уже
     # после скидки; доли рекламы в расчёте цены — от этой суммы (правка 24.12.2026)
     full_sales: Decimal = ZERO
+    # продажи по правилам Ozon с 1.12.2026 (без баллов), у которых известна цена в заказе: штук, доход для налога (выручка
+    # и партнёры) и полная цена — доля дохода в цене для налога в расчёте цены
+    new_qty: int = 0
+    new_income: Decimal = ZERO
+    new_full: Decimal = ZERO
     commission: Decimal = ZERO
     logistics: Decimal = ZERO
     returns: Decimal = ZERO  # обратная логистика, обработка возвратов, отмен и невыкупов
@@ -247,6 +252,7 @@ class _Posting:
     return_qty: int = 0  # штук в строках возврата (обратная логистика, обработка); 0 — строк нет
     sales: Decimal = ZERO  # выручка + баллы + партнёры отправления
     sold_qty: int = 0
+    new_rules: bool = False  # продажа начислена с 1.12.2026
     points: bool = False  # есть «Баллы за скидки» — скидку Ozon вернул баллами, sales — уже полная цена
 
 
@@ -320,6 +326,7 @@ def compute(
             if post:
                 post.sold = True
                 post.sold_qty += qty
+                post.new_rules = ln.day >= accrual_types.POINTS_END
             rec = cost_of(offer, ln.day)
             if rec is None:
                 row.cost_missing = True
@@ -340,7 +347,11 @@ def compute(
         for number, p in postings.get(offer, {}).items():
             price = (order_prices or {}).get((number, offer))
             if p.sold and not p.points and price is not None:  # скидка Ozon — разница с ценой в заказе, если она есть
-                row.full_sales += max(price * p.sold_qty - p.sales, ZERO)
+                full = max(price * p.sold_qty, p.sales)
+                row.full_sales += full - p.sales
+                if p.new_rules and full > 0:
+                    row.new_qty, row.new_income = row.new_qty + p.sold_qty, row.new_income + p.sales
+                    row.new_full += full
         row.not_bought = sum(p.return_qty for p in postings.get(offer, {}).values()
                              if p.return_qty and not p.sold and not p.returned)
         acc = costs.get(offer)
