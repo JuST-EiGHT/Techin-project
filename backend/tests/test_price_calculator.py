@@ -160,3 +160,27 @@ def test_returned_per_sale():
     assert few.smoothed and few.returned_per_sale < D("0.1") and few.shop_returned == D("0.05")
     none = per_sale(Trips(5, 3, 0, D(400), D(150)), shop)  # невыкупы есть, возвратов после покупки нет
     assert none.own_returned == 0 and none.returned_per_sale < D("0.05")
+
+
+def test_income_tax_from_buyer_price():
+    """Доход для налога — цена покупателя (письмо ФНС, решение владельца 24.12.2026): АУСН «Доходы» 8 % с 6001-2Z при
+    1 189 ₽ — 40,02 ₽ (покупатель и партнёры — 500,19), а не 95,12 ₽ с полной цены."""
+    ausn = Profile("ausn_income", "ip")
+    paid = D("500.19") / D(1189)
+    assert breakdown(params(ausn), D(1189)).income_tax == D("95.12")
+    p = params(ausn, income_share=paid)
+    assert breakdown(p, D(1189)).income_tax == D("40.02")
+    r = calculate(p, D(1189))
+    assert r.min_price < calculate(params(ausn), D(1189)).min_price
+    assert breakdown(p, r.min_price).profit in (D("0.00"), D("0.01"))
+    # НДС без вычета — тоже с цены покупателя; без убытка — ровно 0
+    vat = params(Profile("usn_income", "ip", vat_mode="special", vat_rate_pct=D(5)), income_share=paid)
+    c = breakdown(vat, D(1189))
+    assert c.vat == D("23.82")  # 500,19 × 5/105
+    assert breakdown(vat, calculate(vat, D(1189)).min_price).profit in (D("0.00"), D("0.01"))
+    # НДС 22 % с вычетом: скидка Ozon уменьшает и НДС с продаж, и вычет с его услуг — цена та же
+    osn = Profile("osn", "ooo", vat_mode="general", vat_rate_pct=D(22))
+    assert calculate(params(osn, income_share=paid), D(1189)).min_price == calculate(params(osn), D(1189)).min_price
+    # налог от прибыли (АУСН «Доходы минус расходы») в минимальную цену не входит — ничего не меняется
+    dr = Profile("ausn_income_expense", "ip")
+    assert calculate(params(dr, income_share=paid), D(1189)).min_price == calculate(params(dr), D(1189)).min_price

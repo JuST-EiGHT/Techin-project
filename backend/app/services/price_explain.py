@@ -128,6 +128,16 @@ def _writeoff(inputs: Inputs, amount: Decimal) -> str:
     return f"{head} {calc_text}"
 
 
+def _income(inputs: Inputs, price: Decimal) -> str:
+    """Доход для налога и НДС: цена, которую платит покупатель (письмо ФНС, решение владельца 24.12.2026)."""
+    share, src = inputs.income_share, inputs.sources.get("income_share") or ""
+    if src == "нет данных":
+        return f"Продаж с 1 декабря 2026 с ценой в заказе ещё нет — доход считаем от всей цены, с запасом: {rub(price)}."
+    return (f"Доход для налога — цена, которую платит покупатель, а не ваша цена до скидки Ozon (письмо ФНС, с 1 декабря "
+            f"2026). По продажам с этой даты ({src}) — {_share(share)} вашей цены: {rub(price)} × {_share(share)} ≈ "
+            f"{rub(price * share)}.")
+
+
 def _ad(ctx: PricingContext, inputs: Inputs, price: Decimal, amount: Decimal) -> str:
     share, src, f = inputs.ad_pct, inputs.sources.get("ad_pct") or "", inputs.facts
     calc_text = _of_price(price, share, amount)
@@ -177,7 +187,9 @@ def explain(ctx: PricingContext, inputs: Inputs, b: calc.Breakdown) -> dict[str,
     if b.vat:
         out["vat"] = (f"НДС с продаж {pct(t.vat_pct)} входит в цену"
                       + (": к уплате — за вычетом НДС поставщика и НДС в услугах Ozon" if t.vat_deduct else "")
-                      + f". {rub(b.vat)}.")
+                      + f". {_income(inputs, price)} НДС: {rub(b.vat)}.")
     if b.income_tax:
-        out["income_tax"] = (f"{t.title}: {pct(t.income_tax_pct)} от выручки без НДС: {rub(b.income_tax)}.")
+        net = " без НДС" if t.vat_pct else ""
+        out["income_tax"] = (f"{t.title}: {pct(t.income_tax_pct)} от дохода{net}. {_income(inputs, price)} Налог: "
+                             f"{rub(b.income_tax)}.")
     return out

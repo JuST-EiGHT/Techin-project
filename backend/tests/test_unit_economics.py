@@ -494,3 +494,37 @@ def test_return_quantity_sign(qty):
         ln("Возврат суммы реализации", "-700", "A", qty, "P0"), ln("Обратная логистика", "-50", "A", qty, "NB")]
     row = compute(lines, {}, no_cost, True, D(1)).rows[0]
     assert (row.qty, row.returned_qty, row.not_bought) == (3, 1, 1)
+
+
+async def test_income_tax_share_from_december_sales(client, tokens, sessions):
+    """Налог с дохода в расчёте цены — от цены покупателя: доля берётся из продаж с 1.12.2026 с ценой в заказе. Нет таких
+    продаж — от всей цены, с запасом; у товара без продаж — средняя магазина; продажа с баллами в долю не входит."""
+    from app.models.posting import Posting, PostingItem
+    from tests.test_report_pnl import set_profile
+
+    uid = await user_id_of(client, tokens)
+    p = await seed(sessions, uid)
+    await set_profile(client, tokens, {"legal_form": "ip", "regime": "ausn_income", "vat_mode": "none"})
+    before = await calc(client, tokens, p["A"].id)
+    assert D(before["result"]["current"]["income_tax"]) == 48  # 8 % от 600 ₽
+    assert "с запасом" in before["result"]["explain"]["income_tax"]
+
+    a, day = p["A"], today_msk() - timedelta(days=2)
+    assert day >= date(2026, 12, 1)
+    async with sessions() as db:
+        now = datetime.now(timezone.utc)
+        for number, lines in (("N-1", [("Сумма реализации", "294"), ("Программы партнёров", "6")]),
+                              ("OLD-1", [("Сумма реализации", "294"), ("Баллы за скидки", "306")])):
+            for kind, amount in lines:
+                await add_accrual(db, uid, kind, amount, day, a, posting=number)
+            post = Posting(user_id=uid, scheme="FBO", posting_number=number, status="delivered", day=day, ordered_at=now,
+                           synced_at=now)
+            post.items = [PostingItem(offer_id=a.offer_id, product_id=a.id, quantity=1, price=D(600))]
+            db.add(post)
+        await db.commit()
+    await pnl_cache.invalidate(uid)
+    d = await calc(client, tokens, a.id)  # покупатель и партнёры — 300 из 600 ₽
+    assert D(d["result"]["current"]["income_tax"]) == 24
+    assert "600,00 ₽ × 50 % ≈ 300,00 ₽" in d["result"]["explain"]["income_tax"]
+    c = await calc(client, tokens, p["C"].id)  # C не продавался: 1 000 ₽ × 50 % × 8 %
+    assert D(c["result"]["current"]["income_tax"]) == 40 and "по магазину" in c["result"]["explain"]["income_tax"]
