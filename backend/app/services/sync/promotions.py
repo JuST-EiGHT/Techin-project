@@ -26,14 +26,19 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine.price_calculator import margin_at
 from app.engine.promotions import is_whole_stock
 from app.integrations.ozon.client import OzonClient
 from app.models.product import Product
-from app.models.promotion import Promotion, PromotionPriceSnapshot, PromotionProduct
+from app.models.promotion import (
+    Promotion,
+    PromotionPriceSnapshot,
+    PromotionProduct,
+    PromotionThresholdSnapshot,
+)
 from app.schemas.sync import utc
 from app.services import pricing
 from app.services.sync.parsing import to_count, to_decimal, to_id, to_str
@@ -184,6 +189,25 @@ def snapshot(db: AsyncSession, row: PromotionProduct, when: datetime) -> None:
     db.add(PromotionPriceSnapshot(promotion_product_id=row.id, snapshot_at=when, action_price=row.action_price, stock=row.stock))
 
 
+def threshold_snapshot(db: AsyncSession, promotion_id: uuid.UUID, product_id: uuid.UUID, vals: dict, was: tuple | None,
+                       when: datetime) -> None:
+    """Порог, границы бустинга, цена товара или участие изменились (или порог — впервые) — снимок (9.2b)."""
+    cur = (vals["max_action_price"], vals["price_max_elastic"], vals["price"], vals["is_active"])
+    if cur[0] is not None and was != cur:
+        db.add(PromotionThresholdSnapshot(promotion_id=promotion_id, product_id=product_id, snapshot_at=when,
+                                          threshold=cur[0], price_max_boost=cur[1], price=cur[2], participating=cur[3]))
+
+
+async def last_thresholds(db: AsyncSession, promotion_id: uuid.UUID) -> dict[uuid.UUID, tuple]:
+    """Последний снимок порога по товарам акции — с чем сравнивать новый."""
+    t = PromotionThresholdSnapshot
+    last = (select(t.product_id, func.max(t.snapshot_at).label("at")).where(t.promotion_id == promotion_id)
+            .group_by(t.product_id).subquery())
+    rows = await db.execute(select(t.product_id, t.threshold, t.price_max_boost, t.price, t.participating).join(
+        last, (last.c.product_id == t.product_id) & (last.c.at == t.snapshot_at)).where(t.promotion_id == promotion_id))
+    return {r[0]: tuple(r[1:]) for r in rows}
+
+
 async def current_rows(db: AsyncSession, promotion_id: uuid.UUID) -> list[PromotionProduct]:
     """Текущие строки акции: участие без даты выхода и кандидаты."""
     res = await db.execute(
@@ -231,6 +255,7 @@ async def sync_promotions(db: AsyncSession, user_id: uuid.UUID, client: OzonClie
         rows = await current_rows(db, promo.id)
         joined = {r.product_id: r for r in rows if r.is_active}  # участвуют сейчас
         offered = {r.product_id: r for r in rows if not r.is_active}  # кандидаты
+        thresholds = await last_thresholds(db, promo.id)
 
         def values(item: dict, product: Product, is_active: bool, auto: bool, mode: str | None) -> dict:
             last_price = ctx.prices.get(product.id)
@@ -252,6 +277,7 @@ async def sync_promotions(db: AsyncSession, user_id: uuid.UUID, client: OzonClie
                 **{f: to_decimal(item.get(f), _CENT) or None for f in ("current_boost", "min_boost", "max_boost")},
                 "price_min_elastic": money(item.get("price_min_elastic")) or None,
                 "price_max_elastic": money(item.get("price_max_elastic")) or None,
+                "price_before_auto_add": money(item.get("action_price_before_auto_add")) or None,
             }
 
         # 1. участники: новый — вход (строка и снимок), уже участвует — изменение цены или количества — снимок
@@ -273,6 +299,7 @@ async def sync_promotions(db: AsyncSession, user_id: uuid.UUID, client: OzonClie
                 or (by_mode is None and row is not None and row.added_automatically)
             )
             vals = values(item, product, True, auto, mode)
+            threshold_snapshot(db, promo.id, product.id, vals, thresholds.get(product.id), now)
             if row is None:
                 if (cand := offered.pop(product.id, None)) is not None:  # был кандидатом — теперь участник
                     await db.delete(cand)
@@ -310,6 +337,7 @@ async def sync_promotions(db: AsyncSession, user_id: uuid.UUID, client: OzonClie
                 continue
             seen_offered.add(product.id)
             vals = values(item, product, False, False, to_str(item.get("add_mode"), 32))
+            threshold_snapshot(db, promo.id, product.id, vals, thresholds.get(product.id), now)
             vals["min_stock"] = to_count(item.get("min_stock")) if item.get("min_stock") is not None else None
             vals["recommended_stock"] = (
                 to_count(item.get("recommended_stock")) if item.get("recommended_stock") is not None else None

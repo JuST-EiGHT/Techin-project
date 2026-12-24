@@ -256,27 +256,22 @@ async def test_promo_entry_says_price_is_common(sessions, client, tokens, ozon):
 
 
 async def test_ladder_does_not_send_to_boosts(sessions, client, tokens, ozon):  # noqa: F811
+    """Бустинги — в «Общей цене»: лесенка их не показывает, не принимает и не отправляет сделанное раньше."""
     boosts(ozon)
     env = await ready(sessions, client, tokens, ozon)
-    plan = await save(client, tokens, env, [A, N])
-    todo = todo_of(plan, env)
-    assert todo[("join", N)]["locked"] and not todo[("join", N)]["sendable"] and not todo[("join", N)]["ready"]
-    assert todo[("join", A)]["sendable"] and not todo[("join", A)]["locked"]  # своя цена — как раньше
-    pv = await preview(client, tokens, env, [(2001, "join", N), (2001, "join", A)])
-    status = {i["promotion_id"]: i for i in pv["items"]}
-    assert status[env["promo"][N]]["status"] == "blocked"
-    assert "одна предельная цена на все акции" in status[env["promo"][N]]["errors"][0]
-    # предпросмотр, сделанный до обновления сервиса, тоже не уходит
+    r = await client.post(f"{L}/products/{env['p'][2001]}/save",
+                          json={"steps": [{"promotion_id": env["promo"][N]}]}, headers=auth(tokens))
+    assert r.status_code == 400
+    plan = await save(client, tokens, env, [A])
+    assert plan["common_count"] == 2 and not {env["promo"][E], env["promo"][N]} & {p["promotion_id"] for p in plan["promos"]}
+    assert todo_of(plan, env)[("join", A)]["sendable"]
+    pv = await preview(client, tokens, env, [(2001, "join", A)])
+    # предпросмотр ступени в бустинге, сделанный до обновления сервиса, не уходит
     async with sessions() as db:
-        await db.execute(update(PromoLadderAction).where(
-            PromoLadderAction.promotion_id == uuid.UUID(env["promo"][N])).values(status="preview", price=D(870)))
+        await db.execute(update(PromoLadderAction).values(promotion_id=uuid.UUID(env["promo"][N]), price=D(870)))
         await db.commit()
     r = (await apply(client, tokens, pv["batch_id"])).json()
-    done = {i["promotion_id"]: i["status"] for i in r["items"]}
-    assert done[env["promo"][N]] == "rejected"
-    assert all(body["action_id"] != N for _, body in ozon.writes)
-    assert (await client.get(f"{L}", headers=auth(tokens))).status_code == 200
-    assert (await get_plan(client, tokens, env))["steps"]
+    assert [i["status"] for i in r["items"]] == ["rejected"] and ozon.writes == []
 
 
 async def test_admin_limit_price_check(sessions, client, tokens, ozon):  # noqa: F811
@@ -286,9 +281,45 @@ async def test_admin_limit_price_check(sessions, client, tokens, ozon):  # noqa:
     code, text = await run_admin(sessions, "limit-price-check", USER["email"], "--offer", "lad-6001", "--offer", "НЕТ")
     assert code == 0, text
     assert "LAD-6001: цена товара в Ozon 900" in text and "LAD-6002" not in text
-    assert "«Эластичный бустинг» — action_type DISCOUNT, участвует, считаем с общей ценой" in text
-    assert "«Распродажа недели» — action_type DISCOUNT, может участвовать, считаем со своей ценой" in text
+    assert "«Эластичный бустинг» — action_type STOCK_SALE, участвует, считаем с общей ценой" in text
+    assert "«Распродажа недели» — action_type STOCK_SALE, может участвовать, считаем со своей ценой" in text
     assert '"max_action_price": {"amount": "950"' in text
     assert "цена в них одна, но цена товара другая (900" in text
     assert "Нет в каталоге: нет" in text
     assert ozon.writes == [] and ozon.imports == [] and "secretOZON" not in text
+
+
+# ── этап 3: одна цена и продолжение цикла ──
+def _days(p):
+    return [(int(s.price), s.enter, s.exit) for s in p.steps]
+
+
+def test_single_price_changes_only_with_promos():
+    """«Одна цена»: рекомендуемая, пока идут акции; «Супербустинг» закончился — остаётся «Эластичный»."""
+    p = lp.hold(owner_offers(), D(1245), DAY, ECON, TH)
+    assert _days(p) == [(1252, date(2026, 12, 24), date(2027, 1, 12)), (1245, date(2027, 1, 13), None)]
+    own = lp.hold(owner_offers(), D(1245), DAY, ECON, TH, price=D(1260))
+    assert _days(own) == [(1260, date(2026, 12, 24), date(2027, 1, 12))]  # дальше ни в одной акции её нет
+
+
+def test_cycle_goes_on_from_current_step():
+    offers = owner_offers()
+    # 1 252 стоит второй день — ещё два вместе с сегодняшним, потом 1 245
+    p = lp.plan(offers, D(1252), DAY, ECON, TH, since=date(2026, 12, 23))
+    assert _days(p)[:2] == [(1252, date(2026, 12, 24), date(2026, 12, 25)), (1245, date(2026, 12, 26), date(2026, 12, 28))]
+    # срок вышел — сегодня следующая ступень; последняя отстояла — новый цикл сверху
+    assert lp.plan(offers, D(1252), DAY, ECON, TH, since=date(2026, 12, 20)).steps[0].price == D(1245)
+    assert lp.plan(offers, D(1245), DAY, ECON, TH, since=date(2026, 12, 20)).steps[0].price == D(1265)
+
+
+def test_next_price_not_more_than_20_pct():
+    assert lp.next_price(D(1000), D(1100)) == D(1100)
+    assert (lp.next_price(D(1000), D(2000)), lp.next_price(D(1000), D(500))) == (D(1200), D(800))
+    assert lp.next_price(None, D(500)) == D(500)
+
+
+def test_price_kinds():
+    assert lp.price_kind("Новогодний супербустинг", "STOCK_DISCOUNT") == lp.COMMON
+    assert lp.price_kind("Распродажа стока. Январь", "STOCK_SALE") == lp.OWN
+    assert lp.price_kind("Дополнительная скидка 10%", None) == lp.price_kind("Акция", None, voucher=True) == lp.PERCENT
+    assert lp.own_known("Распродажа стока", None) and not lp.own_known("Неделя подшипников", "SOMETHING")

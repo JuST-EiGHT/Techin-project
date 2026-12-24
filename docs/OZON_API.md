@@ -439,7 +439,9 @@ Ozon и с акциями. Не путать с `marketing_price` в нашей 
 По новости Ozon 08.10.2026 и напоминанию для разработчиков 22.10.2026 (тексты прислал владелец): `/v1/product/import/prices`
 и `/v1/actions/products/update` пишут одну и ту же предельную цену — задавать её в одном месте, не процентом от неё самой.
 У «Распродажи стока» цена своя, с предельной не синхронизируется. «Автоприменение акций» отключено с 09.10.2026. С
-11.11.2026 в `/v2/actions/products` есть `products.action_price_before_auto_add` (в нашей выгрузке его ещё нет).
+11.11.2026 в `/v2/actions/products` есть `products.action_price_before_auto_add` (в нашей выгрузке его ещё нет): 0 — Ozon
+товар не добавлял, иначе — цена до автодобавления; сохраняем в `promotion_products.price_before_auto_add`. План общей
+цены (9.2b) отправляется только через `/v1/product/import/prices`.
 Проверено на ключе владельца 24.12.2026: `price` = `action_price` во всех `ELASTIC_BOOSTING` и `STOCK_DISCOUNT`; «Распродажа
 стока» — `STOCK_SALE`, порог свой; `min_boost` / `max_boost` у `STOCK_DISCOUNT` — 0.
 

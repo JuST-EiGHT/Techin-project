@@ -98,7 +98,26 @@ class PromotionProduct(Base):
     max_boost: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     price_min_elastic: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     price_max_elastic: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    # цена до автодобавления (9.2b): Ozon сам снизил предельную цену — к этой можно вернуться
+    price_before_auto_add: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class PromotionThresholdSnapshot(Base):
+    """Порог акции для товара (9.2b): снимок при первой загрузке и при каждом изменении порога, границ бустинга или цены
+    товара — видно, двигает ли Ozon пороги вслед за ценой. Хранится и для кандидатов, чьи строки заменяются."""
+
+    __tablename__ = "promotion_threshold_snapshots"
+    __table_args__ = (Index("ix_promotion_threshold_snapshots_pair", "promotion_id", "product_id", "snapshot_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    promotion_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("promotions.id", ondelete="CASCADE"), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    snapshot_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    threshold: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # max_action_price
+    price_max_boost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # «Эластичный»: цена наибольшего бустинга
+    price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))  # цена товара в этот момент
+    participating: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 class PromotionPriceSnapshot(Base):

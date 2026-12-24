@@ -237,7 +237,8 @@ P = "/api/v1"
 INTEGRATIONS = "/dashboard/settings/integrations"
 LINKS = "/dashboard/advertising/links"
 REFERRAL = "/dashboard/advertising/referral"
-LADDER = "/dashboard/products/promotions/ladder"
+LADDER = "/dashboard/products/promotions/ladder?tab=own"  # акции со своей ценой
+COMMON_PRICE = "/dashboard/products/promotions/ladder"  # бустинги: одна цена на все
 # (метод, шаблон пути) → понятное действие. Каждый изменяющий эндпоинт — здесь или в IGNORED (тест следит за этим).
 ACTIONS: dict[tuple[str, str], Action] = {
     ("PATCH", f"{P}/auth/me"): Action("Изменён профиль", "/dashboard/settings/account", "Профиль"),
@@ -419,7 +420,12 @@ ACTIONS: dict[tuple[str, str], Action] = {
     ("POST", f"{P}/promo-ladder/actions/apply"): Action("Отправлены действия лесенки акций", LADDER, "Лесенка акций"),
     ("POST", f"{P}/promo-ladder/actions/done"): Action("Отмечено: действие лесенки сделано в кабинете Ozon", LADDER,
                                                        "Лесенка акций"),
-    ("PUT", f"{P}/promo-ladder/settings"): Action("Изменены настройки лесенки акций", f"{LADDER}?settings=1",
+    # план общей цены в бустингах (шаг 9.2b); сама цена — своё событие
+    ("POST", f"{P}/limit-price/products/{{product_id}}/save"): Action(
+        "Сохранён план общей цены в бустингах", COMMON_PRICE, "Рекомендуемые акции", id_param="product"),
+    ("POST", f"{P}/limit-price/products/{{product_id}}/close"): Action(
+        "План общей цены закрыт", COMMON_PRICE, "Рекомендуемые акции", id_param="product"),
+    ("PUT", f"{P}/promo-ladder/settings"): Action("Изменены настройки лесенки акций", f"{LADDER}&settings=1",
                                                  "Лесенка акций"),
 }
 REPORT_UPLOAD = ("POST", f"{P}/reports/upload")  # загрузка — событие отчёта; не загрузился — ошибка загрузки
@@ -459,6 +465,8 @@ IGNORED: set[tuple[str, str]] = {
     # предпросмотр акции — расчёт; загрузка промокодов из Ozon — служебное
     ("POST", f"{P}/referral/actions/preview"), ("POST", f"{P}/referral/actions/{{action_id}}/codes"),
     # лесенка акций: расчёт плана и предпросмотр действий — не изменения
+    ("POST", f"{P}/limit-price/products/{{product_id}}/calculate"),
+    ("POST", f"{P}/limit-price/products/{{product_id}}/preview"), ("POST", f"{P}/limit-price/actions/{{action_id}}/apply"),
     ("POST", f"{P}/promo-ladder/products/{{product_id}}/calculate"), ("POST", f"{P}/promo-ladder/actions/preview"),
 }
 COSTS_TEMPLATE = f"{P}/costs/{{offer_id:path}}"

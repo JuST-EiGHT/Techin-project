@@ -12,9 +12,10 @@ from sqlalchemy import select
 from app.api.v1.promotions import is_urgent
 from app.core.config import settings
 from app.models.audit import AuditLog
-from app.models.product import Product
+from app.models.product import Product, ProductPrice
 from app.models.promotion import Promotion, PromotionPriceSnapshot, PromotionProduct
 from app.services.sync.finance import today_msk
+from app.services.sync.products import PRICE_FIELDS, latest_prices
 from tests.test_pricing import add_sales
 from tests.test_sync_promotions import FakeOzon, api_user, auth
 
@@ -62,6 +63,11 @@ async def ready(sessions, client, tokens, ozon) -> dict:
         products = {p.ozon_product_id: p for p in (await db.execute(select(Product).where(Product.user_id == user_id))).scalars()}
         await add_sales(db, user_id, products[1001], today_msk() - timedelta(days=1), logistics=Decimal("30"))
         await db.commit()
+        # 9.2b: цена в бустинге — цена товара, за раз не больше 20 %; у 1003 она 530 ₽, порог 430 ₽ — в пределах
+        last = (await latest_prices(db, [products[1003].id]))[products[1003].id]
+        attrs = {f: getattr(last, f) for f in PRICE_FIELDS} | {"price": Decimal(530), "acquiring": Decimal("7.95")}
+        db.add(ProductPrice(product_id=products[1003].id, snapshot_at=datetime.now().astimezone(), **attrs))
+        await db.commit()
         promos = {p.ozon_action_id: p.id for p in (await db.execute(select(Promotion).where(Promotion.user_id == user_id))).scalars()}
     return {"user_id": user_id, "products": {k: p.id for k, p in products.items()}, "promos": promos}
 
@@ -102,7 +108,7 @@ async def test_join_whole_stock_preview_then_confirm(sessions, client, tokens, o
         "430.00", "430.00", None, False, True)
     assert any("весь остаток" in w for w in p["warnings"]) and p["whole_stock_total"]["qty"] == 0
     # маржа калькулятором: 430 × 0,605 − (200,08 + логистика 30 — средняя по магазину) = 30,07 ₽ → 6,99 %
-    assert (p["unit_profit"], p["margin"], p["discount_pct"]) == ("30.07", "6.99", "20.4")
+    assert (p["unit_profit"], p["margin"], p["discount_pct"]) == ("30.07", "6.99", "18.9")
     assert p["before"]["participating"] is False and p["after"] == {"participating": True, "action_price": "430.00", "stock": None}
     assert ozon.writes == []  # предпросмотр в Ozon не ходит
 

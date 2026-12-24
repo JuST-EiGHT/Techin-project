@@ -227,7 +227,7 @@ def test_anomaly_links_lead_to_new_pages():
     links, types = anomaly_links()
     assert types == set(det.TYPES)  # все 20 проверок (14 — шаг 7.1, 5 — шаг 10.5, 1 — шаг 4.3a)
     assert links["discount"] == "/dashboard/products/discounts?task=abc"
-    assert links["ladder"] == f"/dashboard/products/promotions/ladder?product={ID}"  # 9.2: конструктор товара
+    assert links["ladder"] == f"/dashboard/products/promotions/ladder?tab=own&product={ID}"  # 9.2, 9.2b: вкладка «Своя цена»
     assert links["sales_shop"] == "/dashboard/analytics/sales"  # 10.25: продажи магазина — «Аналитика продаж»
     assert links["price_service"] == f"/dashboard/products/prices/history?product={ID}"
     assert links["promo_auto"] == "/dashboard/products/promotions/1234567"

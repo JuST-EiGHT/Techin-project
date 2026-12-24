@@ -66,7 +66,7 @@ class LadderOzon:
         self.writes: list[tuple[str, dict]] = []
         self.imports: list[dict] = []
         mock.get("/v1/actions").mock(side_effect=lambda r: httpx.Response(200, json={"result": [
-            {"action_type": "DISCOUNT", "description": "", **a, "is_participating": bool(self.members.get(i))}
+            {"action_type": "STOCK_SALE", "description": "", **a, "is_participating": bool(self.members.get(i))}
             for i, a in self.actions.items()]}))
         mock.post("/v2/actions/products").mock(side_effect=lambda r: self._list(r, True))
         mock.post("/v2/actions/candidates").mock(side_effect=lambda r: self._list(r, False))
@@ -231,14 +231,13 @@ async def test_recommendation_plan_and_versions(sessions, client, tokens, ozon):
     assert (steps[B]["role"], D(steps[B]["price"]), steps[B]["binding"]) == ("booster", D(500), "ozon")
     assert D(th["floor"]) < D(500) < D(th["target"]) and steps[B]["status"] == "below_target"
     assert {p["title"]: p["in_plan"] for p in plan["promos"]} == {
-        "Распродажа недели": True, "Скидка дня": True, "Последний шанс": False, "Скидка на сток": False}
+        "Распродажа недели": True, "Скидка дня": True, "Последний шанс": False}
+    assert plan["common_count"] == 1  # «Скидка на сток» — в «Общей цене» (9.2b): лесенка её не видит
     todo = todo_of(plan, env)
-    # G (450 — ниже якоря) — поднять цену в акции до цели якоря: Ozon разрешает 880, не выходим
-    assert todo[("update", G)]["price"] == th["anchor"] and todo[("update", G)]["deep"]
+    assert ("update", G) not in todo  # цену в бустинге задаёт план общей цены (tests/test_limit_plan.py)
     assert todo[("join", A)]["deadline"].startswith(iso(4)[:16])  # срок входа — заморозка
     assert ("join", B) in todo and not any(k[1] == F for k in todo)
-    # лента: сейчас G 450 → после «Что сделать» — цель якоря
-    assert D(plan["now_price"]) == D(450) and D(plan["timeline"][0]["price"]) == D(th["anchor"])
+    assert D(plan["now_price"]) == D(900)  # цена товара: акций со своей ценой сегодня нет
 
     over = (await client.get(L, params={"tab": "can_start"}, headers=auth(tokens))).json()
     # 2002 — тоже кандидат в A; у 2001 больше действий — он первым
@@ -424,7 +423,7 @@ async def test_reminders_in_notifications(sessions, client, tokens, ozon):
     kinds = sorted(a.details["kind"] for a in rows)
     assert kinds == ["join", "join", "update"]
     r = (await client.get("/api/v1/anomalies", params={"section": "ladder"}, headers=auth(tokens))).json()
-    assert {i["link"] for i in r["items"]} == {f"/dashboard/products/promotions/ladder?product={env['p'][2001]}"}
+    assert {i["link"] for i in r["items"]} == {f"/dashboard/products/promotions/ladder?tab=own&product={env['p'][2001]}"}
     assert any(i["title"].startswith("Подшипник LAD-6001: Поднять цену в «Весенняя скидка»") for i in r["items"])
     # лесенку закрыли — напоминания уходят
     await client.post(f"{L}/products/{env['p'][2001]}/close", json={}, headers=auth(tokens))

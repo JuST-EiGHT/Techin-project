@@ -112,6 +112,12 @@ def _rub(v: Decimal) -> str:
     return f"{v.quantize(Decimal(1)):,}".replace(",", " ") + " ₽"
 
 
+def boost_pct(description: str | None) -> Decimal | None:
+    """Наибольший бустинг из описания акции, %."""
+    low = _norm(clean(description))
+    return max((n for m in _BOOST.finditer(low) if (n := _num(m.group(1))) is not None and 0 < n <= 100), default=None)
+
+
 def from_text(description: str | None) -> list[Term]:
     """Что обещает описание: бустинг, бейдж, подборка, показ с главной, счётчик остатков, минимальная скидка."""
     text = clean(description)
@@ -119,9 +125,8 @@ def from_text(description: str | None) -> list[Term]:
         return []
     low = _norm(text)
     out: list[Term] = []
-    boosts = [n for m in _BOOST.finditer(low) if (n := _num(m.group(1))) is not None and 0 < n <= 100]
-    if boosts:
-        out.append(Term("boost", f"Бустинг до {_pct(max(boosts))}", "в поиске и каталоге — по описанию акции", TEXT))
+    if (top := boost_pct(description)) is not None:
+        out.append(Term("boost", f"Бустинг до {_pct(top)}", "в поиске и каталоге — по описанию акции", TEXT))
     if (m := _BADGE.search(low)) is not None:
         name = _original(text, m.group(1)) if m.group(1) else None
         out.append(Term("badge", f"Бейдж «{name}»" if name else "Бейдж на карточке", "на карточке товара", TEXT))

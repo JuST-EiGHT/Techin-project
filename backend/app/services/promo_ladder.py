@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.engine import price_calculator as calc
 from app.engine import promo_ladder as lad
-from app.engine.limit_price import is_common_price
+from app.engine.limit_price import OWN, is_common_price, own_known, price_kind
 from app.engine.products import positive
 from app.engine.promotions import is_boosting
 from app.integrations.ozon.client import OzonClient
@@ -35,6 +35,7 @@ from app.integrations.ozon.errors import (
     OzonNotConfiguredError,
 )
 from app.integrations.ozon.factory import get_ozon_client
+from app.models.limit_plan import LimitPlan
 from app.models.product import Product
 from app.models.promo_ladder import (
     APPLIED,
@@ -148,6 +149,15 @@ class ProductData:
     version: PromoLadderVersion | None = None
     saved_steps: list[PromoLadderStep] = field(default_factory=list)
     raise_state: lad.RaiseState | None = None
+    # 9.2b: акции, где своей цены нет (общая предельная или скидка от неё), — раздел «Общая цена»; лесенке не видны
+    shared: dict[str, tuple[Promotion, PromotionProduct]] = field(default_factory=dict)
+    limit_plan: bool = False  # ценой товара управляет план общей цены — защитный подъём не предлагаем
+    last_no: int = 0  # последняя версия лесенки (version пуста, если все её ступени были в бустингах)
+
+    def known(self, key: str) -> bool:
+        """Тип акции определён — её можно рекомендовать."""
+        p = self.rows[key][0]
+        return own_known(p.title, p.action_type)
 
 
 @dataclass
@@ -179,7 +189,9 @@ async def load(db: AsyncSession, user_id: uuid.UUID, product_ids: list[uuid.UUID
          .where(Promotion.user_id == user_id, PromotionProduct.left_at.is_(None)))
     if product_ids is not None:
         q = q.where(PromotionProduct.product_id.in_(product_ids))
-    rows = [(r, p) for r, p in (await db.execute(q)).all() if not (p.date_to is not None and utc(p.date_to) < now)]
+    every = (await db.execute(q)).all()
+    own = {p.id: price_kind(p.title, p.action_type, p.is_voucher_action) == OWN for _, p in every}
+    rows = [(r, p) for r, p in every if not (p.date_to is not None and utc(p.date_to) < now)]
     lq = select(PromoLadder).where(PromoLadder.user_id == user_id, PromoLadder.closed_at.is_(None))
     if product_ids is not None:
         lq = lq.where(PromoLadder.product_id.in_(product_ids))
@@ -194,6 +206,10 @@ async def load(db: AsyncSession, user_id: uuid.UUID, product_ids: list[uuid.UUID
         if product.id in ids:
             on_hand[product.id] = on_hand.get(product.id, 0) + max(stock.present or 0, 0)
     versions = await _latest_versions(db, [lr.id for lr in ladders.values()])
+    limit_plans = set((await db.execute(select(LimitPlan.product_id).where(
+        LimitPlan.user_id == user_id, LimitPlan.closed_at.is_(None)))).scalars())
+    # ступени прежних планов в акциях без своей цены остаются в истории, но в план больше не входят (9.2b)
+    gone = await _not_own(db, [st.promotion_id for _, steps in versions.values() for st in steps], own)
     states = await raise_states(db, user_id, [p.id for p in products], now)
     snaps = await latest_prices(db, [p.id for p in products])
 
@@ -215,14 +231,28 @@ async def load(db: AsyncSession, user_id: uuid.UUID, product_ids: list[uuid.UUID
         items = sorted(by_product.get(product.id, []), key=lambda x: (utc(x[1].date_from) or now, x[1].title))
         ladder = ladders.get(product.id)
         version, steps = versions.get(ladder.id, (None, [])) if ladder else (None, [])
+        last_no = version.no if version is not None else 0
+        steps = [st for st in steps if st.promotion_id not in gone]
         out[product.id] = ProductData(
             product=product, price=positive(snap.price) if snap else None,
             old_price=positive(snap.old_price) if snap else None, cost=cost, econ=econ, missing=list(inputs.missing),
-            promos=[to_promo(p, r) for r, p in items], rows={str(p.id): (p, r) for r, p in items},
-            on_hand=on_hand.get(product.id, 0), ladder=ladder, version=version, saved_steps=steps,
-            raise_state=states.get(product.id),
+            promos=[to_promo(p, r) for r, p in items if own[p.id]],
+            rows={str(p.id): (p, r) for r, p in items if own[p.id]},
+            shared={str(p.id): (p, r) for r, p in items if not own[p.id]},
+            on_hand=on_hand.get(product.id, 0), ladder=ladder, version=version if steps else None, saved_steps=steps,
+            raise_state=states.get(product.id), limit_plan=product.id in limit_plans, last_no=last_no,
         )
     return Context(settings, out, now)
+
+
+async def _not_own(db: AsyncSession, ids: list[uuid.UUID], own: dict[uuid.UUID, bool]) -> set[uuid.UUID]:
+    """Акции из ids, где своей цены нет."""
+    out = {i for i in ids if own.get(i) is False}
+    if rest := {i for i in ids if i not in own}:
+        for p in (await db.execute(select(Promotion).where(Promotion.id.in_(rest)))).scalars():
+            if price_kind(p.title, p.action_type, p.is_voucher_action) != OWN:
+                out.add(p.id)
+    return out
 
 
 async def _latest_versions(db: AsyncSession, ladder_ids: list[uuid.UUID]
@@ -304,7 +334,7 @@ def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.C
     planned = None
     if choices is None:
         choices = saved_choices(data) if data.version is not None else lad.recommend(
-            data.promos, data.price, th, data.econ, s, now)
+            [p for p in data.promos if data.known(p.key)], data.price, th, data.econ, s, now)
         if data.version is not None:  # сохранённый план: не сделанные ступени держат свои цены, пока они допустимы
             planned = {str(st.promotion_id): st.price for st in data.saved_steps if st.price is not None}
     steps = lad.plan(data.promos, choices, data.price, th, data.econ, s, now, data.on_hand, planned)
@@ -317,6 +347,8 @@ def build(data: ProductData, s: lad.Settings, now: datetime, choices: list[lad.C
     keys = {st.promo.key for st in steps}
     outside = [p for p in data.promos if p.participating and p.key not in keys]
     todo = lad.todos(steps, outside, data.price, data.old_price, th, data.econ, s, now, data.raise_state)
+    if data.limit_plan:
+        todo = [t for t in todo if t.kind != lad.RAISE]
     days = lad.timeline(steps, todo, outside, data.price, th, now.astimezone(lad.MSK).date(), now)
     stale = staleness(data, steps, s, now) if data.version is not None else []
     problem = None if data.price else "Нет цены товара из Ozon — обновите товары."
@@ -342,7 +374,8 @@ def staleness(data: ProductData, steps: list[lad.Step], s: lad.Settings, now: da
         before = was_promos.get(key)
         if before is not None and cur["participating"] and key in done:
             cur["participating"], cur["price"] = before.get("participating"), before.get("price")
-    out = lad.diff(v.basis, now_basis)
+    was = {**v.basis, "promos": {k: b for k, b in was_promos.items() if k in set(keys)}}
+    out = lad.diff(was, now_basis)
     missing = [k for k in keys if k not in data.rows]
     for k in missing:
         title = ((v.basis.get("promos") or {}).get(k) or {}).get("title") or "акция"
@@ -397,7 +430,7 @@ async def save(db: AsyncSession, user_id: uuid.UUID, product_id: uuid.UUID, choi
         same = [(c.key, c.order, c.price) for c in plan.choices] == [(c.key, c.order, c.price)
                                                                    for c in saved_choices(data)]
         reason = RECALCULATED if same else EDITED
-        no = (data.version.no + 1) if data.version else 1
+        no = data.last_no + 1
     version = PromoLadderVersion(
         id=uuid.uuid4(), ladder_id=ladder.id, no=no, created_at=now, reason=reason,
         settings={k: str(v) for k, v in settings_dict(ctx.settings).items()},
@@ -458,13 +491,13 @@ def summary(plan: Plan, now: datetime) -> dict:
     usable = [st for st in plan.steps if st.usable]
     raise_todo = next((t for t in plan.todo if t.kind == lad.RAISE), None)
     return {
-        "product": data.product, "price": data.price, "has_ladder": data.ladder is not None,
+        "product": data.product, "price": data.price, "has_ladder": data.version is not None,
         "version_no": data.version.no if data.version else None,
         "saved_at": utc(data.version.created_at) if data.version else None,
         "steps": len(usable), "promos": len(data.promos), "ready": len(ready),
         "urgent": sum(t.urgent for t in ready), "next": (plan.todo[0] if plan.todo else None),
         "stale": bool(plan.stale), "raising": raise_todo is not None,
-        "can_start": data.ladder is None and plan.th is not None and bool(usable),
+        "can_start": data.version is None and plan.th is not None and bool(usable),
         "target": plan.th.target if plan.th else None, "anchor": plan.th.anchor if plan.th else None,
         "floor": plan.th.floor if plan.th else None, "problem": plan.problem,
     }
@@ -483,6 +516,7 @@ async def overview(db: AsyncSession, user_id: uuid.UUID, tab: str = "all", searc
     ctx = await load(db, user_id, now=now)
     rows = [summary(build(d, ctx.settings, ctx.now), ctx.now) for d in ctx.products.values()]
     rows = [r for r in rows if r["has_ladder"] or r["promos"] or r["raising"]]
+    all_rows = len(rows)
     if search:
         q = search.strip().lower()
         rows = [r for r in rows if q in (r["product"].offer_id or "").lower() or q in (r["product"].name or "").lower()
@@ -490,7 +524,8 @@ async def overview(db: AsyncSession, user_id: uuid.UUID, tab: str = "all", searc
     counts = {t: sum(in_tab(r, t) for r in rows) for t in TABS}
     shown = [r for r in rows if in_tab(r, tab)]
     shown.sort(key=lambda r: (-r["urgent"], -r["ready"], not r["has_ladder"], (r["product"].name or "").lower()))
-    return {"tab": tab, "counts": counts, "items": shown, "settings": ctx.settings}
+    return {"tab": tab, "counts": counts, "items": shown, "settings": ctx.settings,
+            "common_count": sum(bool(d.shared) for d in ctx.products.values()), "own_count": all_rows}
 
 
 def early_warning(plan: Plan, todo: lad.Todo, now: datetime) -> str:
