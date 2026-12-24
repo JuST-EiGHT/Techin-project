@@ -33,7 +33,7 @@ async def test_settings_defaults_and_update(client, tokens):
                                     "cost_label": "Себестоимость с НДС", "price_ad_pct": "0",
                                     "price_target_margin_pct": "20", "price_extra_pct": "0", "price_ad_all_pct": None, "price_storage_rub": None, "price_other_rub": None, "price_defaults": True,
                                     "stock_critical_days": 7, "stock_low_days": 14, "stock_excess_days": 60,
-                                    "supply_target_days": 45, "supply_lead_time_days": 7, "supply_safety_days": 0, "supply_demand_days": 30, "min_profit_rub": "0",
+                                    "supply_target_days": 45, "supply_lead_time_days": 7, "supply_safety_days": 0, "supply_demand_days": 30, "min_profit_rub": "0", "price_storage_cap_days": 30,
                                     "supply_min_qty": 6, "supply_cluster_warehouses": {}, "supply_ozon_days": 28, "supply_topup_days": 60,
                                     **ANOMALY_DEFAULTS}
 
@@ -53,7 +53,7 @@ async def test_supplier_payment_names_cost_in_pnl(client, tokens):
     assert r.json() == {"theme": "light", "supplier_payment": "after_sale", "supplier_deferral_days": None,
                         "cost_label": "Долг поставщику", "price_ad_pct": "0", "price_target_margin_pct": "20", "price_extra_pct": "0", "price_ad_all_pct": None, "price_storage_rub": None, "price_other_rub": None,
                         "price_defaults": True, "stock_critical_days": 7, "stock_low_days": 14, "stock_excess_days": 60,
-                        "supply_target_days": 45, "supply_lead_time_days": 7, "supply_safety_days": 0, "supply_demand_days": 30, "min_profit_rub": "0",
+                        "supply_target_days": 45, "supply_lead_time_days": 7, "supply_safety_days": 0, "supply_demand_days": 30, "min_profit_rub": "0", "price_storage_cap_days": 30,
                                     "supply_min_qty": 6, "supply_cluster_warehouses": {}, "supply_ozon_days": 28, "supply_topup_days": 60,
                                     **ANOMALY_DEFAULTS}
     r = await client.patch("/api/v1/settings", json={"theme": "light"}, headers=auth(tokens))

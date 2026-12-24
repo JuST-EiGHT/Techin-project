@@ -96,7 +96,7 @@ type NumberField = {
   max: number
   decimals?: boolean // дробное (₽, %); иначе — целое
 }
-type NumberKey = 'supply_target_days' | 'supply_lead_time_days' | 'supply_safety_days' | 'supply_demand_days' | 'supply_min_qty' | 'supply_topup_days' | 'low_margin_pct' | 'min_profit_rub' | 'recommendation_hide_days'
+type NumberKey = 'supply_target_days' | 'supply_lead_time_days' | 'supply_safety_days' | 'supply_demand_days' | 'supply_min_qty' | 'supply_topup_days' | 'low_margin_pct' | 'min_profit_rub' | 'recommendation_hide_days' | 'price_storage_cap_days'
 
 /** Поля-числа одной формой: проверка диапазона по каждому, одно «Сохранить». */
 function NumberForm({ fields, testid, saved, extra }: { fields: NumberField[]; testid: string; saved: string; extra?: React.ReactNode }) {
@@ -343,6 +343,16 @@ function PriceSection() {
         <p className="mt-3 text-xs text-faint">
           Минимальная цена — та, при которой с продажи остаётся «Минимальная допустимая прибыль» (группа «Прибыльность»); при 0 — цена без убытка.
         </p>
+      </Section>
+      <Section
+        title="Хранение на одну продажу"
+        hint="Хранение товара делится на его продажи. Если товар продаётся редко, на одну продажу ложатся месяцы хранения, и минимальная цена выходит слишком высокой."
+      >
+        <NumberForm
+          fields={[STORAGE_CAP_FIELD]}
+          testid="storage-cap-settings"
+          saved="Сохранено — цены, маржа и акции пересчитаны"
+        />
       </Section>
       <Section
         id="ladder"
@@ -632,6 +642,15 @@ function ClusterWarehouseSection() {
       )}
     </Section>
   )
+}
+
+const STORAGE_CAP_FIELD: NumberField = {
+  key: 'price_storage_cap_days',
+  label: 'Не больше, чем за',
+  unit: 'дн. хранения',
+  why: 'Товар продаётся реже — в расчёт цены, маржу в акциях и лесенку идёт хранение только за столько дней: остальное — вопрос остатка и вывоза, а не цены. Чаще — ровно факт.',
+  min: 1,
+  max: 365,
 }
 
 const PROFIT_FIELDS: NumberField[] = [

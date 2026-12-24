@@ -339,7 +339,8 @@ async def supply_recs_check(db: AsyncSession, args, out, _ask) -> None:
 
 PRICE_CHECK_FIELDS = (
     ("qty", "продано, шт."), ("not_bought", "невыкуплено, шт."), ("returned_qty", "возвращено, шт."),
-    ("revenue", "выручка"), ("sales", "продажи (выручка + баллы + партнёры)"), ("commission", "комиссия"),
+    ("revenue", "выручка"), ("sales", "продажи (выручка + баллы + партнёры)"),
+    ("full_sales", "продажи по полной цене, до скидки Ozon"), ("commission", "комиссия"),
     ("logistics", "логистика"), ("returns", "возвраты и невыкупы"), ("ads", "реклама"), ("storage", "хранение"),
     ("other", "прочее"), ("removal", "из них вывоз со склада"), ("total", "начислено Ozon"), ("cost", "себестоимость проданного"), ("profit", "прибыль"),
     ("margin", "маржа, %"),
@@ -352,7 +353,7 @@ def _plain(value):
 
 
 PRICE_CHECK_LINES = ("price", "commission", "acquiring", "ad", "extra", "logistics", "returns", "storage", "other",
-                     "cost", "vat", "income_tax", "profit")
+                     "cost", "writeoff", "vat", "income_tax", "profit")
 
 
 async def price_check(db: AsyncSession, args, out, _ask) -> None:
@@ -406,7 +407,8 @@ async def price_check(db: AsyncSession, args, out, _ask) -> None:
         if f is not None and f.trips is not None and f.per_sale is not None:
             t, ps = f.trips, f.per_sale
             out(f"   окно {f.days} дн.: продано {t.sold}, невыкуп {t.not_bought}, возврат {t.returned}; доставка туда "
-                f"{t.forward} ₽ (вывоз со склада {f.removal} ₽ не считаем), обратно {t.back} ₽; хранение по отчёту {f.storage_total}; реклама товара "
+                f"{t.forward} ₽ (вывоз со склада {f.removal} ₽ не считаем), обратно {t.back} ₽; хранение по отчёту {f.storage_total} (на продажу {f.storage}"
+                f"{f', потолок {f.storage_cap_days} дн.' if f.storage_cap_days else ''}); реклама товара "
                 f"{f.ads_pct} % его продаж")
             out(f"   на одну продажу: логистика {ps.logistics}, возвраты {ps.returns}; за отправку {ps.per_trip}, за "
                 f"невыкуп {ps.per_back}{' (средний по магазину)' if ps.per_back_shop else ''}; выкуп в расчёте "

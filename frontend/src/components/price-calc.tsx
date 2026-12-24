@@ -464,6 +464,7 @@ function BreakdownTable({ b, data }: { b: Breakdown; data: CalculateResponse }) 
           {line('− Хранение', b.storage, 'storage', { hide: zero(b.storage) })}
           {line('− Прочие расходы', b.other, 'other', { hide: zero(b.other) })}
           {line('− Себестоимость с НДС поставщика', b.cost, 'cost')}
+          {line('− Списание возвращённого товара', b.writeoff ?? '0', 'writeoff', { hide: zero(b.writeoff ?? '0') })}
           {line('− НДС к уплате', b.vat, 'vat', { hide: zero(b.vat) })}
           {line('− Налог с дохода', b.income_tax, 'income_tax', { hide: zero(b.income_tax) })}
           {line('= Остаётся до налога на прибыль', b.profit, 'profit', { strong: true, tone: Number(b.profit) < 0 ? 'text-bad' : 'text-ok' })}
