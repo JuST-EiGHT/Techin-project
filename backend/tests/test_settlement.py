@@ -5,9 +5,11 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 
 from app.api.v1 import bank as bank_api
 from app.engine import settlement as eng
+from app.models.ozon_balance import OzonBalanceDay
 from tests.test_bank import OUR, OZON_ACC, OZON_INN, doc, send, setup, statement
 from tests.test_payouts import add_days
 from tests.test_plan_calendar import (  # noqa: F401 — фикстура «сегодня»
@@ -80,6 +82,7 @@ def test_issues_reference():
         ("bank_only", "yellow", "2026-09-20", None),
     ]
     texts = {i.kind: i for i in found}
+    assert "По дням выплачено 109 000,00 ₽, а за весь период Ozon показывает 110 000,00 ₽." in texts["ozon_report"].text
     assert texts["bank_missing"].title == "Выплата 01.10.2026 не пришла на счёт"
     assert "в выписке за 01.10.2026–06.10.2026 поступления от Ozon нет" in texts["bank_missing"].text
     assert texts["schedule_diff"].title == "Выплата 07.10.2026 меньше ожидаемой на 20.0 %"
@@ -90,6 +93,18 @@ def test_issues_reference():
     cents = eng.reconcile([eng.Payout(d(2026, 10, 7), D(1000))], [eng.Receipt("a", d(2026, 10, 8), D("999.50"))],
                           d(2026, 10, 14), True)
     assert cents[0].status == "diff" and eng.issues(cents, {}, D(10), True) == []
+
+
+def test_balance_gaps_and_single_issue():
+    days = {d(2026, 10, 1): (D(0), D(6000)), d(2026, 10, 2): (D(6000), D(7000)), d(2026, 10, 3): (D("7000.50"), D(8000)),
+            d(2026, 10, 4): (D(5000), None), d(2026, 10, 5): (D(9000), D(100)),  # остаток не известен — не стык
+            d(2026, 10, 7): (D(1), D(1)), d(2026, 10, 8): (D(-20), D(0))}  # 06.10 не загружен — не стык
+    gaps = eng.balance_gaps(days)
+    assert [(g.day, g.closing, g.opening) for g in gaps] == [(d(2026, 10, 4), D(8000), D(5000)), (d(2026, 10, 8), D(1), D(-20))]
+    found = eng.issues([], {}, D(10), True, gaps=gaps)
+    assert [(i.kind, i.severity, i.day) for i in found] == [("balance_gap", "yellow", d(2026, 10, 8))]
+    assert "На конец дня: 1,00 ₽, на начало следующего: −20,00 ₽. Всего таких дней за период: 2." in found[0].text
+    assert eng.issues([], {}, D(10), True, gaps=eng.balance_gaps({})) == []
 
 
 # ---------- API ----------
@@ -114,6 +129,23 @@ async def test_settlement_api(client, tokens, sessions):
     assert [(p["payout_day"], p["status"]) for p in body["payouts"]] == [
         ("2026-10-12", "no_statements"), ("2026-10-07", "no_statements"), ("2026-09-30", "no_statements")]
     assert body["issues"] == [] and body["totals"] == {"paid": "102000.00", "received": None, "count": 3}
+
+    # Ozon пересчитал 9 октября: остаток на начало дня другой — один пункт в «Расхождениях», за свой период; а сегодня —
+    # день ещё не закрыт, это не расхождение
+    async with sessions() as db:
+        for day in (d(2026, 10, 9), TODAY):
+            row = (await db.execute(select(OzonBalanceDay).where(OzonBalanceDay.day == day))).scalar_one()
+            row.opening = D(24000)
+        await db.commit()
+    gap = (await client.get(url, params={"date_from": "2026-09-28", "date_to": "2026-10-14"}, headers=auth(tokens))).json()["issues"]
+    assert [(i["kind"], i["day"], i["title"]) for i in gap] == [
+        ("balance_gap", "2026-10-09", "Баланс у Ozon не сходится между 08.10.2026 и 09.10.2026")]
+    later = {"date_from": "2026-10-10", "date_to": "2026-10-14"}
+    assert (await client.get(url, params=later, headers=auth(tokens))).json()["issues"] == []
+    async with sessions() as db:
+        for row in (await db.execute(select(OzonBalanceDay).where(OzonBalanceDay.opening == D(24000)))).scalars():
+            row.opening = D(25000)
+        await db.commit()
 
     # выписка: 50 000 через 2 дня — та же сумма, 39 800 — на 200 меньше (связаны загрузкой), 9 000 — без пары (> 1 %)
     rows = [doc(201, "02.10.2026", "50000.00", OZON_ACC, OUR, OZON_INN, 'ООО "ИНТЕРНЕТ РЕШЕНИЯ"'),

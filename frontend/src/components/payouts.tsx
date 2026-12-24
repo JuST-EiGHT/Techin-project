@@ -626,7 +626,7 @@ export type SettlementPayout = {
 }
 
 export type SettlementIssue = {
-  kind: 'bank_missing' | 'bank_diff' | 'bank_only' | 'schedule_diff' | 'overdue' | 'ozon_report'
+  kind: 'bank_missing' | 'bank_diff' | 'bank_only' | 'schedule_diff' | 'overdue' | 'ozon_report' | 'balance_gap'
   severity: 'red' | 'yellow'
   day: string
   title: string
@@ -963,7 +963,7 @@ export function SettlementIssues({ data }: { data: Settlement }) {
                       Начисления недели продаж →
                     </Link>
                   )}
-                  {(i.kind === 'bank_only' || i.kind === 'ozon_report' || i.kind === 'overdue') && (
+                  {['bank_only', 'ozon_report', 'overdue', 'balance_gap'].includes(i.kind) && (
                     <Link href="/dashboard?sync=1" className="text-accent hover:underline">
                       Обновить баланс →
                     </Link>

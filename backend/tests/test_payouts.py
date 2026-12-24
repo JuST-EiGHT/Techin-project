@@ -14,6 +14,7 @@ from app.engine.payouts import Payout, Schedule, detect_schedule, expected, fore
 from app.engine.workdays import is_workday, next_workday
 from app.integrations.ozon.client import OzonClient
 from app.models.ozon_balance import OzonBalanceDay
+from app.models.sync_run import SyncRun
 from app.services import ozon_payouts as payouts_service
 from app.services.sync import ozon_balance as sync_mod
 from tests.test_sync_finance import API_KEY, auth, make_user
@@ -91,7 +92,7 @@ def balance_resp(day: date, payment: Decimal = Decimal(0), accrued: Decimal = De
     return {
         "cashflows": {"sales": {"amount": money(accrued + 200)}, "returns": {"amount": money(-50)},
                       "services": [{"name": "Логистика", "amount": money(-150)}]},
-        "total": {"opening_balance": money(5000), "accrued": money(accrued), "closing_balance": money(6000),
+        "total": {"opening_balance": money(6000), "accrued": money(accrued), "closing_balance": money(6000),
                   "payments": [money(-payment)] if payment else []},
     }
 
@@ -99,25 +100,27 @@ def balance_resp(day: date, payment: Decimal = Decimal(0), accrued: Decimal = De
 class FakeBalance:
     def __init__(self, mock: respx.MockRouter) -> None:
         self.payments: dict[str, Decimal] = {}
-        self.halves: dict[str, Decimal] = {}
-        self.calls: list[dict] = []
+        self.halves: dict[str, Decimal] = {}  # начало полумесяца → сколько Ozon показывает за весь период
+        self.openings: dict[str, Decimal] = {}  # день → другой остаток на начало
+        self.fail_halves = False
+        self.calls: list[dict] = []  # запросы по одному дню
+        self.periods: list[tuple[str, str]] = []  # запросы за полумесяц — сверка
         mock.post("/v1/finance/balance").mock(side_effect=self._balance)
-        mock.post("/v1/finance/cash-flow-statement/list").mock(side_effect=self._cash_flow)
 
     def _balance(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
+        start, end = body["date_from"], body["date_to"]
+        if start != end:
+            self.periods.append((start, end))
+            if self.fail_halves:
+                return httpx.Response(404, json={"code": 5, "message": "method not found"})
+            paid = self.halves.get(start, sum((v for d, v in self.payments.items() if start <= d <= end), Decimal(0)))
+            return httpx.Response(200, json=balance_resp(date.fromisoformat(start), paid))
         self.calls.append(body)
-        assert body["date_from"] == body["date_to"]  # по одному дню
-        day = date.fromisoformat(body["date_from"])
-        return httpx.Response(200, json=balance_resp(day, self.payments.get(body["date_from"], Decimal(0))))
-
-    def _cash_flow(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        start = body["date"]["from"][:10]
-        if start not in self.halves:
-            return httpx.Response(200, json={"result": {"cash_flows": [], "page_count": 0}})
-        return httpx.Response(200, json={"result": {"cash_flows": [], "details": {
-            "payments": [{"payment": -float(self.halves[start]), "currency_code": "RUB"}]}, "page_count": 1}})
+        resp = balance_resp(date.fromisoformat(start), self.payments.get(start, Decimal(0)))
+        if start in self.openings:
+            resp["total"]["opening_balance"]["value"] = float(self.openings[start])
+        return httpx.Response(200, json=resp)
 
 
 @pytest.fixture
@@ -138,7 +141,8 @@ async def test_sync_days_snapshots_and_reconcile(sessions, fake_balance, monkeyp
     fake_balance.halves = {"2026-09-01": Decimal("20000.50")}  # Ozon: за 1–15 сентября на 1 рубль меньше
     stats = await run_sync(sessions, uid, date(2026, 9, 1), date(2026, 9, 15))
     assert (stats.days, stats.changed, stats.payouts, stats.checked_halves) == (15, 15, 2, 1)
-    assert stats.mismatches == []  # 12 000,50 + 8 000 = как у Ozon
+    assert stats.mismatches == []  # 12 000,50 + 8 000 = как у Ozon за весь период
+    assert fake_balance.periods == [("2026-09-01", "2026-09-15")]
     async with sessions() as db:
         row = (await db.execute(select(OzonBalanceDay).where(OzonBalanceDay.day == date(2026, 9, 2)))).scalar_one()
     assert (row.payments, row.accrued, row.closing, row.sales, row.services) == (
@@ -152,6 +156,44 @@ async def test_sync_days_snapshots_and_reconcile(sessions, fake_balance, monkeyp
     assert stats.mismatches == [{"period": "01.09.2026–15.09.2026", "ozon": "20000.00", "ours": "20100.50"}]
     async with sessions() as db:
         assert await db.scalar(select(func.count()).select_from(OzonBalanceDay)) == 16
+
+
+async def test_mismatch_stays_until_it_matches(sessions, fake_balance, monkeypatch):
+    """Расхождение видно при каждой загрузке, а не один день; сошлось — исчезает; сбой сверки виден и повторяется сам."""
+    monkeypatch.setattr(sync_mod, "today_msk", lambda: TODAY)
+    monkeypatch.setattr(sync_mod, "BACKFILL_DAYS", 30)
+    uid = await make_user(sessions)
+    fake_balance.payments = {"2026-09-23": Decimal(5000)}
+    fake_balance.halves = {"2026-09-16": Decimal(9000)}
+    wrong = [{"period": "16.09.2026–30.09.2026", "ozon": "9000.00", "ours": "5000.00"}]
+    assert (await run_sync(sessions, uid, date(2026, 9, 16), TODAY)).mismatches == wrong
+    for _ in range(2):  # обычные загрузки: дни — только вчера и сегодня, а расхождение на месте
+        fake_balance.calls.clear()
+        stats = await run_sync(sessions, uid, None, None)
+        assert [c["date_from"] for c in fake_balance.calls][-2:] == ["2026-10-13", "2026-10-14"]
+        assert stats.mismatches == wrong and stats.reconcile_error is None
+    fake_balance.fail_halves = True
+    stats = await run_sync(sessions, uid, None, None)
+    assert stats.reconcile_error and stats.days and stats.mismatches == []  # дни загружены, синхронизация не упала
+    fake_balance.fail_halves, fake_balance.halves = False, {}
+    stats = await run_sync(sessions, uid, None, None)
+    assert (stats.checked_halves, stats.mismatches, stats.reconcile_error) == (1, [], None)
+
+
+async def test_days_around_balance_gap_are_reloaded(sessions, fake_balance, monkeypatch):
+    """Ozon пересчитал день задним числом — остаток не сошёлся со следующим днём: эти дни загружаются заново."""
+    monkeypatch.setattr(sync_mod, "today_msk", lambda: TODAY)
+    monkeypatch.setattr(sync_mod, "BACKFILL_DAYS", 10)
+    uid = await make_user(sessions)
+    fake_balance.openings = {"2026-10-09": Decimal(5500)}  # на конец 08.10 — 6 000
+    await run_sync(sessions, uid, None, None)
+    fake_balance.calls.clear()
+    fake_balance.openings = {}
+    await run_sync(sessions, uid, None, None)
+    assert [c["date_from"] for c in fake_balance.calls] == ["2026-10-08", "2026-10-09", "2026-10-13", "2026-10-14"]
+    fake_balance.calls.clear()
+    await run_sync(sessions, uid, None, None)  # сошлось — больше не перезагружаем
+    assert [c["date_from"] for c in fake_balance.calls] == ["2026-10-13", "2026-10-14"]
 
 
 async def test_default_days_and_reconcile_failure(sessions, fake_balance, monkeypatch):
@@ -175,7 +217,8 @@ async def add_days(sessions, uid, payouts: dict[date, Decimal], accrued_by_week:
                 if d > until:
                     continue
                 db.add(OzonBalanceDay(user_id=uid, day=d, accrued=total / 7, payments=-payouts.get(d, Decimal(0)),
-                                      opening=Decimal(1), closing=Decimal("25000"), synced_at=datetime.now(timezone.utc)))
+                                      opening=Decimal(1) if d == min(accrued_by_week) else Decimal(25000),
+                                      closing=Decimal(25000), synced_at=datetime.now(timezone.utc)))
         await db.commit()
 
 
@@ -233,3 +276,22 @@ async def test_balance_days_and_sync_endpoints(client, tokens, sessions):
     await client.post("/api/v1/auth/register", json=login)
     t2 = (await client.post("/api/v1/auth/login", json=login)).json()
     assert (await client.get("/api/v1/ozon/payouts", headers=auth(t2))).json()["has_data"] is False
+
+
+async def test_page_shows_failed_and_mismatched_check(client, tokens, sessions):
+    """Сбой и расхождение сверки видны на странице выплат: раньше сбой писался в журнал запуска, и о нём никто не знал."""
+    uid = uuid.UUID((await client.get("/api/v1/auth/me", headers=auth(tokens))).json()["id"])
+
+    async def warnings(**stats) -> list[str]:
+        async with sessions() as db:
+            db.add(SyncRun(user_id=uid, kind="balance", status="success", started_at=datetime.now(timezone.utc), stats=stats))
+            await db.commit()
+        body = (await client.get("/api/v1/ozon/payouts", headers=auth(tokens))).json()
+        return [w for w in body["warnings"] if "Сверить" in w or w.startswith("Выплаты за")]
+
+    assert await warnings(reconcile_error="Ozon временно не отвечает") == [
+        "Сверить выплаты с Ozon не удалось: Ozon временно не отвечает. Повторим при следующем обновлении баланса."]
+    assert await warnings(mismatches=[{"period": "01.10.2026–15.10.2026", "ozon": "1900.00", "ours": "500.00"}]) == [
+        ("Выплаты за 01.10.2026–15.10.2026: по дням 500,00 ₽, а за весь период Ozon показывает 1 900,00 ₽ — "
+         "сверьте с кабинетом Ozon («Финансы → Баланс»).")]
+    assert await warnings(mismatches=[], reconcile_error=None) == []  # сошлось — предупреждения нет
