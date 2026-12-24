@@ -158,7 +158,7 @@ class SettlementPayout(BaseModel):
 
 
 class SettlementIssue(BaseModel):
-    kind: Literal["bank_missing", "bank_diff", "bank_only", "schedule_diff", "overdue", "ozon_report"]
+    kind: Literal["bank_missing", "bank_diff", "bank_only", "schedule_diff", "overdue", "ozon_report", "balance_gap"]
     severity: Literal["red", "yellow"]
     day: date
     title: str

@@ -19,6 +19,7 @@ ZERO = Decimal(0)
 CENT = Decimal("0.01")
 WINDOW_DAYS = 5  # выплата доходит до счёта за 0–5 дней (как при загрузке выписки, 3.11)
 BANK_DIFF_MIN = Decimal(1)  # копейки округления — не расхождение (как аномалия 7.1)
+BALANCE_DIFF_MIN = Decimal(1)  # то же — между остатком на конец дня и началом следующего
 
 OK, DIFF, NO_BANK, WAITING, BANK_ONLY, NO_STATEMENTS = "ok", "diff", "no_bank", "waiting", "bank_only", "no_statements"
 RED, YELLOW = "red", "yellow"
@@ -105,8 +106,27 @@ def reconcile(payouts: list[Payout], receipts: list[Receipt], bank_until: date |
 
 
 @dataclass
+class Gap:
+    """Стык дней, где баланс у Ozon не сошёлся: остаток на конец прошлого дня ≠ остатку на начало day."""
+
+    day: date
+    closing: Decimal
+    opening: Decimal
+
+
+def balance_gaps(days: dict[date, tuple[Decimal | None, Decimal | None]]) -> list[Gap]:
+    """day → (на начало, на конец) → несошедшиеся стыки, старые первыми. Дня или остатка нет — не стык (нет данных ≠ 0)."""
+    out = []
+    for day in sorted(days):
+        prev, opening = days.get(day - timedelta(days=1)), days[day][0]
+        if prev is not None and prev[1] is not None and opening is not None and abs(opening - prev[1]) > BALANCE_DIFF_MIN:
+            out.append(Gap(day, prev[1], opening))
+    return out
+
+
+@dataclass
 class Issue:
-    kind: str  # bank_missing | bank_diff | bank_only | schedule_diff | overdue | ozon_report
+    kind: str  # bank_missing | bank_diff | bank_only | schedule_diff | overdue | ozon_report | balance_gap
     severity: str  # red | yellow
     day: date
     title: str
@@ -140,7 +160,7 @@ def _period_end(period: str) -> date:
 
 
 def issues(rows: list[Row], overdue: dict[date, Decimal | None], diff_pct: Decimal, reliable: bool,
-           mismatches: list[dict] | None = None) -> list[Issue]:
+           mismatches: list[dict] | None = None, gaps: list[Gap] | None = None) -> list[Issue]:
     """Расхождения: красные (не пришло, просрочка) — первыми, внутри — новые сверху. diff_pct — порог расхождения
     выплаты с графиком (порог аномалий пользователя); reliable — график надёжен (иначе с ним не сверяем, как 7.1)."""
     out: list[Issue] = []
@@ -197,9 +217,18 @@ def issues(rows: list[Row], overdue: dict[date, Decimal | None], diff_pct: Decim
     for m in mismatches or []:
         out.append(Issue(
             "ozon_report", YELLOW, _period_end(m["period"]),
-            f"Выплаты за {m['period']} расходятся с отчётом Ozon",
-            f"По дням баланса выплачено {m['ours']} ₽, в финансовом отчёте Ozon за полмесяца: {m['ozon']} ₽. Сверьте с "
-            "кабинетом Ozon («Финансы → Баланс»); обновите баланс в окне «Синхронизация».",
+            f"Выплаты за {m['period']}: по дням и за период не сошлись",
+            f"По дням выплачено {_rub(Decimal(m['ours']))}, а за весь период Ozon показывает {_rub(Decimal(m['ozon']))}. Сверьте с кабинетом Ozon "
+            "(«Финансы → Баланс»). Проверяем при каждом обновлении баланса: сойдётся — пункт исчезнет сам.",
+        ))
+    if gaps:  # один пункт на период: стыков бывает много, а причина одна
+        g = gaps[-1]
+        more = f" Всего таких дней за период: {len(gaps)}." if len(gaps) > 1 else ""
+        out.append(Issue(
+            "balance_gap", YELLOW, g.day, f"Баланс у Ozon не сходится между {_d(g.day - timedelta(days=1))} и {_d(g.day)}",
+            f"На конец дня: {_rub(g.closing)}, на начало следующего: {_rub(g.opening)}.{more} Обычно Ozon пересчитал день "
+            "задним числом: сервис сам перезагружает такие дни при каждом обновлении баланса. Если не сходится больше "
+            "суток, сверьте с кабинетом Ozon («Финансы → Баланс»).",
         ))
     out.sort(key=lambda i: (i.severity != RED, -i.day.toordinal()))
     return out
