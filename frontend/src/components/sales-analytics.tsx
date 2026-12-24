@@ -1,35 +1,44 @@
 'use client'
-// «Аналитика продаж» (шаг 10.8): показатели продаж к прошлому периоду, график с событиями (цена, акция, нет остатка,
-// снова в наличии), список событий периода, таблица продаж по товарам с поиском, фильтрами, сортировкой и Excel.
-// Показатели и фильтры — общие (components/analytics.tsx); таблица и события — GET /analytics/sales, /sales/events.
+// «Аналитика продаж» (шаг 10.8; с 10.8a — по заказам, как в кабинете Ozon, решение владельца 18.12.2026): заказано,
+// отменено, возвращено, выкуплено — по дню заказа, к прошлому периоду; график с событиями (цена, акция, нет остатка,
+// снова в наличии), список событий периода, таблица заказов по товарам с поиском, фильтрами, сортировкой и Excel.
+// Показатели и фильтры — общие (components/analytics.tsx, outcomes=1); таблица и события — GET /analytics/sales, /sales/events.
 import Link from 'next/link'
 import { useEffect, useMemo, useState } from 'react'
 
 import { CopyText } from '@/components/copy'
 import { FormError } from '@/components/AuthForm'
-import { ChipOptions, FilterBar, FilterButton, FilterField, SearchBox } from '@/components/filters'
+import { FilterBar, SearchBox } from '@/components/filters'
 import { SearchMiss } from '@/components/search-miss'
 import { type ChartEvent, EVENT_MARK, MetricChart } from '@/components/analytics'
 import { Change, Hint } from '@/components/dashboard'
 import { Card } from '@/components/home'
 import { SortTh, sortRows } from '@/components/table'
+import { QuickTabs } from '@/components/ui'
 import { type AnalyticsFilter, METRICS, type MetricKey, type Metrics, formatMetric } from '@/lib/analytics'
 import { api, errorMessage } from '@/lib/api'
 import { saveFile } from '@/lib/download'
+import { daysWord } from '@/lib/period'
 import { useReturnState } from '@/lib/return-to'
 
 type Ref = { id: string | null; offer_id: string; name: string | null; sku?: string | null; barcode?: string | null }
-export type SalesRow = {
-  product: Ref
-  orders: number | null
-  ordered_qty: number | null
-  sold_qty: number | null
-  returned_qty: number | null
+/** Чем закончились заказы — по дню заказа; отправления за период не загружены — null. */
+type Outcome = {
+  ordered: number | null
+  ordered_sum: string | null
+  cancelled: number | null
+  cancelled_after_ship: number | null
+  cancel_share: string | null
+  returned: number | null
   return_share: string | null
-  revenue: string | null
-  returns_amount: string | null
+  bought: number | null
+  bought_share: string | null
+  in_transit: number | null
   avg_price: string | null
-  prev_sold_qty: number | null
+}
+export type SalesRow = Outcome & {
+  product: Ref
+  prev_ordered: number | null
   expected: string | null
   change_pct: string | null
   direction: 'up' | 'down' | null
@@ -40,10 +49,9 @@ export type SalesTableData = {
   previous: { date_from: string; date_to: string }
   days: number
   prev_days: number
-  orders_days: number
   compared: boolean
   items: SalesRow[]
-  totals: { orders: number; ordered_qty: number; sold_qty: number; returned_qty: number; revenue: string; return_share: string | null }
+  totals: Outcome & { lost_sum: string; postings: number }
 }
 export type SalesEvent = ChartEvent & { count: number; link: string; items: { product: Ref; text: string; link: string }[] }
 
@@ -84,55 +92,94 @@ export function useSalesData(filter: AnalyticsFilter) {
   return { table, events, error }
 }
 
-/** Заказы, продано, возвраты, средняя цена — с изменением к прошлому периоду. */
+const pct = (part: number | null, whole: number | null) =>
+  part === null || !whole ? null : `${((part / whole) * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} %`
+const rub = (v: string | number | null) => formatMetric(v, 'rub')
+
+/** Заказано, отменено, возвращено, выкуплено — как в кабинете Ozon, по дню заказа, с изменением к прошлому периоду. */
 export function SalesFigures({ data }: { data: Metrics }) {
   const t = data.totals
   const prev = data.previous?.totals ?? null
   const ch = data.changes
   const against = data.previous ? `к ${short(data.previous.date_from)}–${short(data.previous.date_to)}` : ''
   const was = (k: MetricKey) => (prev === null || prev[k] === null ? null : `было ${formatMetric(prev[k], METRICS[k].format)}`)
-  const share = t.sold_qty ? (((t.returned_qty ?? 0) / t.sold_qty) * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) : null
+  const ordered = t.ordered_units
+  if (ordered === null) {
+    return (
+      <p className="rounded-xl border border-line bg-card p-4 text-sm text-muted" data-testid="sales-figures-empty">
+        Заказов за период не видно: отправления Ozon не загружены. Они загружаются по ключу Ozon («Аккаунт → Интеграции») —
+        после загрузки здесь будут заказано, отменено, возвращено и выкуплено, как в кабинете Ozon.
+      </p>
+    )
+  }
+  const share = (n: number | null) => pct(n, ordered)
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="sales-figures">
-      <Card href={null} label="Заказы" value={formatMetric(t.orders, 'count')} testid="figure-orders">
-        {ch && <Change pct={ch.orders} against={against} />}
-        <Hint>{t.orders === null ? 'отправления не загружены — нужен ключ Ozon' : (was('orders') ?? `${formatMetric(t.ordered_qty, 'qty')} в заказах`)}</Hint>
+      <Card href={null} label="Заказано" value={formatMetric(ordered, 'qty')} testid="figure-ordered_units"
+        help="Все штуки, которые заказали за период, вместе с отменёнными — как «Заказано» в кабинете Ozon. День — день заказа.">
+        {ch && <Change pct={ch.ordered_units} against={against} />}
+        <Hint>на сумму: {rub(t.ordered_sum)}</Hint>
+        {was('ordered_units') && <Hint>{was('ordered_units')}</Hint>}
       </Card>
-      <Card href={null} label="Продано, шт." value={formatMetric(t.sold_qty, 'qty')} testid="figure-sold_qty">
-        {ch && <Change pct={ch.sold_qty} against={against} />}
-        <Hint>{t.sold_qty === null ? 'нет данных за период' : (was('sold_qty') ?? 'по начислениям Ozon')}</Hint>
-      </Card>
-      <Card href={null} label="Возвраты, шт." value={formatMetric(t.returned_qty, 'qty')} testid="figure-returned_qty">
-        {ch && <Change pct={ch.returned_qty} against={against} upIsBad />}
+      <Card href={null} label="Отменено" value={formatMetric(t.cancelled_units, 'qty')} testid="figure-cancelled_units"
+        help="Отменённые отправления: отменили до отправки, в пути или не забрали в пункте выдачи (это — «после отправки»).">
+        {ch && <Change pct={ch.cancelled_units} against={against} upIsBad />}
         <Hint>
-          {t.returned_qty === null
-            ? 'нет данных за период'
-            : `${share !== null ? `${share} % от проданного · ` : ''}${formatMetric(t.returns_amount, 'rub')}`}
+          {share(t.cancelled_units) ?? '—'} от заказанного
+          {t.cancelled_after_ship ? ` · после отправки: ${t.cancelled_after_ship} шт.` : ''}
         </Hint>
+        {was('cancelled_units') && <Hint>{was('cancelled_units')}</Hint>}
       </Card>
-      <Card href={null} label="Средняя цена" value={formatMetric(t.avg_price, 'rub')} testid="figure-avg_price">
-        {ch && <Change pct={ch.avg_price} against={against} />}
-        <Hint>{was('avg_price') ?? 'выручка / продано'}</Hint>
+      <Card href={null} label="Возвращено" value={formatMetric(t.order_returns, 'qty')} testid="figure-order_returns"
+        help="Покупку из заказов этого периода вернули — по начислению Ozon «Возврат выручки» на это отправление, в любой день после заказа.">
+        {ch && <Change pct={ch.order_returns} against={against} upIsBad />}
+        <Hint>{share(t.order_returns) ?? '—'} от заказанного</Hint>
+        {was('order_returns') && <Hint>{was('order_returns')}</Hint>}
+      </Card>
+      <Card href={null} label="Выкуплено" value={formatMetric(t.bought_units, 'qty')} testid="figure-bought_units"
+        help="Как у Ozon: заказано − отменено − возвращено. Сюда входят и заказы, которые ещё едут: их пока не отменили — число «в пути».">
+        {ch && <Change pct={ch.bought_units} against={against} />}
+        <Hint>
+          {share(t.bought_units) ?? '—'} от заказанного{t.in_transit ? ` · в пути: ${t.in_transit} шт.` : ''}
+        </Hint>
+        {was('bought_units') && <Hint>{was('bought_units')}</Hint>}
       </Card>
     </div>
   )
 }
 
+/** Под цифрами: потеря оборота и пропуски — дни без загруженных отправлений (это не ноль). */
+export function OrdersNote({ data }: { data: Metrics }) {
+  const t = data.totals
+  if (t.ordered_units === null) return null
+  const lost = Number(t.cancelled_sum ?? 0) + Number(t.order_returns_sum ?? 0)
+  const missing = data.coverage.orders_missing_days
+  return (
+    <p className="text-xs text-faint" data-testid="orders-note">
+      {lost > 0 && <span data-testid="lost-sum">Потеря оборота: {rub(lost)} — отменено и возвращено по цене заказа. </span>}
+      {missing > 0 && <>Отправления не загружены за {daysWord(missing)} — на графике там пунктир, это не ноль. </>}
+      Считаем по дню заказа, как в кабинете Ozon; выручка по начислениям — в «Аналитике прибыльности».
+    </p>
+  )
+}
+
 const CHART: { key: MetricKey; label: string; title: string }[] = [
-  { key: 'orders', label: 'Заказы', title: 'Заказы — оформлены покупателями' },
-  { key: 'sold_qty', label: 'Продано, шт.', title: 'Продано, шт. — начислены Ozon' },
-  { key: 'returned_qty', label: 'Возвраты', title: 'Возвраты, шт.' },
-  { key: 'avg_price', label: 'Средняя цена', title: 'Средняя цена' },
-  { key: 'revenue', label: 'Выручка', title: 'Выручка' },
+  { key: 'ordered_units', label: 'Заказано', title: 'Заказано, шт. — по дню заказа' },
+  { key: 'bought_units', label: 'Выкуплено', title: 'Выкуплено, шт. — из заказов дня' },
+  { key: 'cancelled_units', label: 'Отменено', title: 'Отменено, шт. — из заказов дня' },
+  { key: 'order_returns', label: 'Возвращено', title: 'Возвращено, шт. — из заказов дня' },
+  { key: 'ordered_sum', label: 'На сумму', title: 'Заказано на сумму — по дню заказа' },
+  { key: 'order_avg_price', label: 'Средняя цена', title: 'Средняя цена заказа' },
 ]
 
-/** Один график с переключателем показателя и метками событий; точка — продажи за этот день, неделю или месяц. */
+/** Один график с переключателем показателя и метками событий; точка — заказы за этот день, неделю или месяц. */
 export function SalesChart({ data, events }: { data: Metrics; events: SalesEvent[] }) {
-  const [metric, setMetric] = useState<MetricKey>('sold_qty')
-  const current = CHART.find((c) => c.key === metric) ?? CHART[1]
+  const [metric, setMetric] = useState<MetricKey>('ordered_units')
+  const current = CHART.find((c) => c.key === metric) ?? CHART[0]
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Показатель на графике">
+      {/* переносится на телефоне, а не прокручивается вбок (правка 21.11) */}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Показатель на графике" data-testid="sales-metric">
         {CHART.map((c) => (
           <button
             key={c.key}
@@ -217,20 +264,22 @@ export function EventsList({ events }: { events: SalesEvent[] }) {
   )
 }
 
-type SortKey = 'offer_id' | 'orders' | 'sold_qty' | 'returned_qty' | 'revenue' | 'avg_price' | 'change_pct'
-type Quick = 'all' | 'returns' | 'up' | 'down'
+type SortKey = 'offer_id' | 'ordered' | 'cancelled' | 'returned' | 'bought' | 'ordered_sum' | 'avg_price' | 'change_pct'
+type Quick = 'all' | 'cancelled' | 'returned' | 'up' | 'down'
 const QUICK: { value: Quick; label: string }[] = [
   { value: 'all', label: 'Все' },
-  { value: 'returns', label: 'С возвратами' },
+  { value: 'cancelled', label: 'С отменами' },
+  { value: 'returned', label: 'С возвратами' },
   { value: 'up', label: 'Растут' },
   { value: 'down', label: 'Падают' },
 ]
 const COLUMNS: { key: SortKey; label: string; right?: boolean }[] = [
   { key: 'offer_id', label: 'Товар' },
-  { key: 'orders', label: 'Заказы', right: true },
-  { key: 'sold_qty', label: 'Продано', right: true },
-  { key: 'returned_qty', label: 'Возвраты', right: true },
-  { key: 'revenue', label: 'Выручка', right: true },
+  { key: 'ordered', label: 'Заказано', right: true },
+  { key: 'cancelled', label: 'Отменено', right: true },
+  { key: 'returned', label: 'Возвращено', right: true },
+  { key: 'bought', label: 'Выкуплено', right: true },
+  { key: 'ordered_sum', label: 'На сумму', right: true },
   { key: 'avg_price', label: 'Ср. цена', right: true },
   { key: 'change_pct', label: 'К прошлому', right: true },
 ]
@@ -242,47 +291,68 @@ function value(r: SalesRow, key: SortKey): number | string | null {
 }
 
 /** Итог по строкам — как на сервере (`sales_analytics.table`): нет данных у строки — не прибавляем. */
-function totalsOf(rows: SalesRow[]): SalesTableData['totals'] {
-  const sum = (k: 'orders' | 'ordered_qty' | 'sold_qty' | 'returned_qty') => rows.reduce((a, r) => a + (r[k] ?? 0), 0)
-  const sold = sum('sold_qty')
-  const returned = sum('returned_qty')
+function totalsOf(rows: SalesRow[]): Outcome {
+  const sum = (k: 'ordered' | 'cancelled' | 'cancelled_after_ship' | 'returned' | 'bought' | 'in_transit') =>
+    rows.reduce((a, r) => a + (r[k] ?? 0), 0)
+  const ordered = sum('ordered')
+  const total = rows.reduce((a, r) => a + Number(r.ordered_sum ?? 0), 0)
+  const share = (n: number) => (ordered ? ((n / ordered) * 100).toFixed(1) : null)
   return {
-    orders: sum('orders'),
-    ordered_qty: sum('ordered_qty'),
-    sold_qty: sold,
-    returned_qty: returned,
-    revenue: rows.reduce((a, r) => a + Number(r.revenue ?? 0), 0).toFixed(2),
-    return_share: sold ? ((returned / sold) * 100).toFixed(1) : null,
+    ordered,
+    ordered_sum: total.toFixed(2),
+    cancelled: sum('cancelled'),
+    cancelled_after_ship: sum('cancelled_after_ship'),
+    cancel_share: share(sum('cancelled')),
+    returned: sum('returned'),
+    return_share: share(sum('returned')),
+    bought: sum('bought'),
+    bought_share: share(sum('bought')),
+    in_transit: sum('in_transit'),
+    avg_price: ordered ? (total / ordered).toFixed(2) : null,
   }
 }
 
 function ChangeCell({ r }: { r: SalesRow }) {
-  if (r.prev_sold_qty === null || r.expected === null) return <span className="text-faint">—</span>
+  if (r.prev_ordered === null || r.expected === null) return <span className="text-faint">—</span>
   const tone = r.direction === 'up' ? 'text-ok' : r.direction === 'down' ? 'text-bad' : 'text-muted'
   const text =
-    r.change_pct === null ? (r.direction === 'up' ? 'с нуля' : '—') : `${Number(r.change_pct) > 0 ? '+' : ''}${num(r.change_pct)} %`.replace('-', '−')
+    r.change_pct === null
+      ? r.direction === 'up' ? 'с нуля' : '—'
+      : Number(r.change_pct) === 0 ? '0 %' : `${Number(r.change_pct) > 0 ? '+' : ''}${num(r.change_pct)} %`.replace('-', '−') // без «−0 %»
   return (
-    <span className={tone} title={`было ${r.prev_sold_qty} шт., ожидали ${num(r.expected)} шт.${r.direction ? '' : ' — в пределах обычных колебаний'}`}>
+    <span className={tone} title={`было заказано: ${r.prev_ordered} шт., ожидали: ${num(r.expected)} шт.${r.direction ? '' : ' — в пределах обычных колебаний'}`}>
       {r.direction === 'up' ? '▲ ' : r.direction === 'down' ? '▼ ' : ''}
       {text}
     </span>
   )
 }
 
-/** Продажи по товарам: поиск, быстрые фильтры, сортировка по колонкам, итог и Excel. */
+/** Число и под ним — доля от заказанного (§7a: значение + серая строка). */
+function QtyShare({ n, share, tone }: { n: number | null; share: string | null; tone?: 'warn' }) {
+  if (n === null) return <span className="text-faint">—</span>
+  return (
+    <>
+      {n}
+      {share !== null && n > 0 && <span className={`block text-xs ${tone === 'warn' ? 'text-warn' : 'text-faint'}`}>{num(share)} %</span>}
+    </>
+  )
+}
+
+/** Заказы по товарам: поиск, быстрые фильтры, сортировка по колонкам, итог и Excel. */
 export function SalesTable({ table, filter, onPick }: {
   table: SalesTableData
   filter: AnalyticsFilter
   /** Найден один товар — показать его на карточках и графике страницы (общий фильтр товара). */
   onPick?: (id: string) => void
 }) {
-  const [search, setSearch] = useReturnState('salesTable.search', '')
-  const [quick, setQuick] = useReturnState<Quick>('salesTable.quick', 'all')
-  const [sort, setSort] = useReturnState<{ key: SortKey; desc: boolean }>('salesTable.sort', { key: 'revenue', desc: true })
+  const [search, setSearch] = useReturnState('salesOrders.search', '')
+  const [quick, setQuick] = useReturnState<Quick>('salesOrders.quick', 'all')
+  const [sort, setSort] = useReturnState<{ key: SortKey; desc: boolean }>('salesOrders.sort', { key: 'ordered', desc: true })
   const [error, setError] = useState<string | null>(null)
   const counts: Record<Quick, number> = {
     all: table.items.length,
-    returns: table.items.filter((r) => (r.returned_qty ?? 0) > 0).length,
+    cancelled: table.items.filter((r) => (r.cancelled ?? 0) > 0).length,
+    returned: table.items.filter((r) => (r.returned ?? 0) > 0).length,
     up: table.items.filter((r) => r.direction === 'up').length,
     down: table.items.filter((r) => r.direction === 'down').length,
   }
@@ -291,7 +361,8 @@ export function SalesTable({ table, filter, onPick }: {
     const picked = table.items.filter((r) => {
       // правка 16.11: как общий фильтр товара — артикул, название, SKU, штрихкод
       if (q && ![r.product.offer_id, r.product.name, r.product.sku, r.product.barcode].some((v) => (v ?? '').toLowerCase().includes(q))) return false
-      if (quick === 'returns') return (r.returned_qty ?? 0) > 0
+      if (quick === 'cancelled') return (r.cancelled ?? 0) > 0
+      if (quick === 'returned') return (r.returned ?? 0) > 0
       if (quick === 'up' || quick === 'down') return r.direction === quick
       return true
     })
@@ -315,24 +386,18 @@ export function SalesTable({ table, filter, onPick }: {
   return (
     <section className="rounded-xl border border-line bg-card" data-testid="sales-table">
       <div className="space-y-2 border-b border-line px-4 py-3">
-        <h2 className="font-semibold">Продажи по товарам</h2>
+        <h2 className="font-semibold">Заказы по товарам</h2>
+        <QuickTabs
+          items={QUICK.map((f) => ({ value: f.value, label: f.label, count: counts[f.value] }))}
+          value={quick}
+          onChange={setQuick}
+          testid="sales-quick"
+        />
         <FilterBar
           end={
-            <>
-              <FilterButton count={quick !== 'all' ? 1 : 0} onReset={() => setQuick('all')} testid="sales-filters">
-                <FilterField label="Показать">
-                  <ChipOptions
-                    options={QUICK.map((f) => ({ value: f.value, label: f.label, count: counts[f.value] }))}
-                    value={quick}
-                    onChange={setQuick}
-                    testid="sales-quick"
-                  />
-                </FilterField>
-              </FilterButton>
-              <button type="button" onClick={exportXlsx} className="h-9 rounded-lg border border-line px-3 text-sm hover:border-accent hover:text-accent" data-testid="sales-export">
-                Excel
-              </button>
-            </>
+            <button type="button" onClick={exportXlsx} className="h-9 rounded-lg border border-line px-3 text-sm hover:border-accent hover:text-accent" data-testid="sales-export">
+              Excel
+            </button>
           }
         >
           <SearchBox value={search} onChange={setSearch} testid="sales-search" className="w-full sm:w-72" />
@@ -352,21 +417,21 @@ export function SalesTable({ table, filter, onPick }: {
         </FilterBar>
       </div>
       <FormError message={error} />
-      {!table.compared && (
+      {!table.compared && table.days > 0 && (
         <p className="border-b border-line px-4 py-2 text-xs text-faint">
-          «К прошлому» — когда в обоих периодах не меньше 7 дней с данными (сейчас {table.days}, тогда {table.prev_days}).
+          «К прошлому» — когда в обоих периодах не меньше 7 дней с загруженными отправлениями (сейчас: {table.days}, тогда: {table.prev_days}).
         </p>
       )}
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
+        <table className="w-full min-w-[820px] text-sm">
           <thead>
             <tr className="border-b border-line text-xs text-muted">
               {COLUMNS.map((c) => (
                 <SortTh
                   key={c.key}
                   active={sort.key === c.key ? (sort.desc ? 'desc' : 'asc') : null}
-                  onSort={(dir) => setSort(dir ? { key: c.key, desc: dir === 'desc' } : { key: 'revenue', desc: true })}
-                  resettable={c.key !== 'revenue'}
+                  onSort={(dir) => setSort(dir ? { key: c.key, desc: dir === 'desc' } : { key: 'ordered', desc: true })}
+                  resettable={c.key !== 'ordered'}
                   kind={c.key === 'offer_id' ? 'text' : 'number'}
                   align={c.right ? 'right' : 'left'}
                   className="px-3 py-2 font-medium"
@@ -390,17 +455,18 @@ export function SalesTable({ table, filter, onPick }: {
                   )}
                   {r.product.name && <CopyText value={r.product.name} label="название" className="text-xs text-faint" />}
                 </td>
+                <td className="px-3 py-2 text-right tabular-nums">{r.ordered ?? <span className="text-faint">—</span>}</td>
                 <td className="px-3 py-2 text-right tabular-nums">
-                  {r.orders === null ? <span className="text-faint">—</span> : r.orders}
-                  {r.ordered_qty ? <span className="block text-xs text-faint">{r.ordered_qty} шт.</span> : null}
+                  <QtyShare n={r.cancelled} share={r.cancel_share} tone="warn" />
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums">{r.sold_qty ?? '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">
-                  {r.returned_qty ?? '—'}
-                  {r.return_share !== null && Number(r.return_share) > 0 && <span className="block text-xs text-warn">{num(r.return_share)} %</span>}
+                  <QtyShare n={r.returned} share={r.return_share} tone="warn" />
                 </td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatMetric(r.revenue, 'rub')}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatMetric(r.avg_price, 'rub')}</td>
+                <td className="px-3 py-2 text-right tabular-nums">
+                  <QtyShare n={r.bought} share={r.bought_share} />
+                </td>
+                <td className="px-3 py-2 text-right tabular-nums">{rub(r.ordered_sum)}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{rub(r.avg_price)}</td>
                 <td className="px-3 py-2 text-right tabular-nums" data-testid="sales-change">
                   <ChangeCell r={r} />
                 </td>
@@ -409,7 +475,7 @@ export function SalesTable({ table, filter, onPick }: {
             {rows.length === 0 && (
               <tr>
                 <td colSpan={COLUMNS.length} className="px-3 py-4 text-center text-sm text-muted" data-testid="sales-none">
-                  {search.trim() && quick === 'all' ? <SearchMiss search={search.trim()} what="продаж и заказов" /> : 'Нет товаров по этому фильтру'}
+                  {search.trim() && quick === 'all' ? <SearchMiss search={search.trim()} what="заказов" /> : table.days === 0 ? 'Отправления за период не загружены — заказов не видно.' : 'Нет товаров по этому фильтру'}
                 </td>
               </tr>
             )}
@@ -420,18 +486,17 @@ export function SalesTable({ table, filter, onPick }: {
                 {narrowed ? `Итого по найденным: ${rows.length} тов.` : 'Итого'}
                 {narrowed && (
                   <span className="block whitespace-nowrap text-xs font-normal text-muted">
-                    всего за период: {table.totals.sold_qty} шт., {formatMetric(table.totals.revenue, 'rub')}
+                    всего за период: {formatMetric(table.totals.ordered, 'qty')}, {rub(table.totals.ordered_sum)}
                   </span>
                 )}
               </td>
-              <td className="px-3 py-2 text-right tabular-nums">{t.orders}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{t.sold_qty}</td>
-              <td className="px-3 py-2 text-right tabular-nums">
-                {t.returned_qty}
-                {t.return_share !== null && <span className="block text-xs font-normal text-faint">{num(t.return_share)} %</span>}
-              </td>
-              <td className="px-3 py-2 text-right tabular-nums">{formatMetric(t.revenue, 'rub')}</td>
-              <td colSpan={2} />
+              <td className="px-3 py-2 text-right tabular-nums">{t.ordered ?? '—'}</td>
+              <td className="px-3 py-2 text-right tabular-nums"><QtyShare n={t.cancelled} share={t.cancel_share} tone="warn" /></td>
+              <td className="px-3 py-2 text-right tabular-nums"><QtyShare n={t.returned} share={t.return_share} tone="warn" /></td>
+              <td className="px-3 py-2 text-right tabular-nums"><QtyShare n={t.bought} share={t.bought_share} /></td>
+              <td className="px-3 py-2 text-right tabular-nums">{rub(t.ordered_sum)}</td>
+              <td className="px-3 py-2 text-right tabular-nums">{rub(t.avg_price)}</td>
+              <td />
             </tr>
           </tfoot>
         </table>
