@@ -26,11 +26,23 @@ class DayData:
     orders: int | None = None  # заказы — отправления по дате создания без отмен; None — отправления не загружены
     ordered_qty: int | None = None  # штуки в заказах
     ordered_amount: Decimal | None = None  # сумма заказов, ₽ — цена в отправлении × штуки, по дню заказа (без отмен)
+    # чем закончились заказы дня (шаг 10.8a, engine/order_outcomes) — только по запросу (outcomes), иначе None
+    ordered_units: int | None = None  # заказано, шт., вместе с отменёнными — как «Заказано товаров» у Ozon
+    ordered_sum: Decimal | None = None  # заказано на сумму, ₽, вместе с отменёнными
+    cancelled_units: int | None = None  # отменено, шт.
+    cancelled_after_ship: int | None = None  # из них — после отправки (в пути, не забрали)
+    cancelled_sum: Decimal | None = None
+    order_returns: int | None = None  # возвращено из заказов дня, шт. (возврат покупки — по номеру отправления)
+    order_returns_sum: Decimal | None = None
+    bought_units: int | None = None  # выкуплено = заказано − отменено − возвращено (с теми, что ещё едут)
+    in_transit: int | None = None  # из выкупленных — ещё едут
 
 
 SUMS = tuple(f.name for f in fields(DayData))
 ACCRUAL_FIELDS = ("revenue", "profit", "margin_base", "sold_qty", "returned_qty", "returns_amount")
 ORDER_FIELDS = ("orders", "ordered_qty", "ordered_amount")
+OUTCOME_FIELDS = ("ordered_units", "ordered_sum", "cancelled_units", "cancelled_after_ship", "cancelled_sum",
+                  "order_returns", "order_returns_sum", "bought_units", "in_transit")
 
 
 def month_end(d: date) -> date:
@@ -70,6 +82,8 @@ def summarize(days: list[DayData]) -> dict:
     profit, base = out["profit"], out["margin_base"]
     out["margin"] = _q(profit / base * 100) if profit is not None and base else None
     out["avg_price"] = _q(out["revenue"] / out["sold_qty"]) if out["revenue"] is not None and out["sold_qty"] else None
+    units, total = out["ordered_units"], out["ordered_sum"]
+    out["order_avg_price"] = _q(total / units) if total is not None and units else None  # средняя цена заказа
     out["missing_days"] = sum(d.revenue is None for d in days)
     out["orders_missing_days"] = sum(d.orders is None for d in days)
     return out
@@ -91,7 +105,8 @@ def change_pct(current, previous) -> Decimal | None:
     return _q((Decimal(current) - Decimal(previous)) / abs(Decimal(previous)) * 100, TENTH)
 
 
-VALUES = ("revenue", "profit", "margin", "orders", "ordered_qty", "ordered_amount", "sold_qty", "returned_qty", "returns_amount", "avg_price")
+VALUES = ("revenue", "profit", "margin", "orders", "ordered_qty", "ordered_amount", "sold_qty", "returned_qty", "returns_amount", "avg_price",
+          "ordered_units", "ordered_sum", "cancelled_units", "order_returns", "bought_units", "order_avg_price")
 
 
 def changes(current: dict, previous: dict) -> dict:

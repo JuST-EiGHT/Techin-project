@@ -32,13 +32,16 @@ async def get_metrics(
     product_id: list[uuid.UUID] = Query(default_factory=list, description="Товары; можно несколько"),
     category_id: int | None = Query(None, description="Категория Ozon; 0 — «Без категории»"),
     compare: bool = Query(False, description="Добавить прошлый сопоставимый период"),
+    outcomes: bool = Query(False, description="Чем закончились заказы: заказано, отменено, возвращено, выкуплено (10.8a)"),
     user: User = Depends(get_current_store),
     db: AsyncSession = Depends(get_db),
 ):
     """Выручка, прибыль, маржинальность, заказы, продажи и возвраты, средняя цена — по дням, неделям или месяцам, итоги
-    периода и (compare=1) прошлый сопоставимый период. Дни без данных — пропуски (null), а не ноль."""
+    периода и (compare=1) прошлый сопоставимый период. Дни без данных — пропуски (null), а не ноль. outcomes=1 —
+    ещё и исход заказов по дню заказа, как в кабинете Ozon («Аналитика продаж»)."""
     try:
-        return await svc.metrics(db, user.id, date_from, date_to, granularity, product_id, category_id, compare)
+        return await svc.metrics(db, user.id, date_from, date_to, granularity, product_id, category_id, compare,
+                                 outcomes)
     except svc.AnalyticsError as exc:
         raise HTTPException(exc.code, exc.message) from None
 

@@ -86,7 +86,7 @@ HTTP-коды для этих текстов в документации не у
 | Готовность отчёта по коду и файл (шаг 10.12) | POST | `/v1/report/info` | `code`; `result{status: waiting / processing / success / failed, file (ссылка на XLSX), error, report_type (MUTUAL_SETTLEMENT, COMPENSATION_REPORT, DECOMPENSATION_REPORT …), expires_at}`; код живёт 3 дня; файл скачиваем только с доменов `ozone.ru` / `ozon.ru` |
 | Реестр продаж юрлицам | POST | `/v1/finance/document-b2b-sales`, `/json` | `date` (YYYY-MM); **не используем** — продажи есть в начислениях и реализации |
 | Закрывающие документы за услуги Ozon (акты, УПД, счета-фактуры) | — | — | **через API нет** — только в личном кабинете (Финансы → Документы) |
-| Аналитика (выручка, заказы) | POST | `/v1/analytics/data` | лимит 50/сутки без Premium Plus |
+| Аналитика (выручка, заказы) | POST | `/v1/analytics/data` | лимит 50/сутки без Premium Plus; без неё — только `revenue` и `ordered_units`, а `cancellations`, `returns`, `delivered_units` — только Premium Plus (поэтому исход заказов, 10.8a, — по отправлениям) |
 | Акции Ozon | GET | `/v1/actions` | |
 | Товары в акции / кандидаты | POST | `/v2/actions/products`, `/v2/actions/candidates` | v1 отключаются 13.10.2026 |
 
