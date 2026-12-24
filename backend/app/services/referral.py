@@ -116,13 +116,13 @@ async def settings(db: AsyncSession, store_id: uuid.UUID) -> ReferralSettings:
     row = await db.get(ReferralProgram, store_id)
     p = _program(row)
     prefix = await traffic_svc.get_prefix(db, store_id)
-    rule = referral_rewards.rule_of(row)
+    rule, rub = await referral_rewards.effective_rule(db, row)
     return ReferralSettings(
         program=ProgramOut(campaign_name=p.campaign_name, utm_source=p.utm_source, utm_medium=p.utm_medium,
                            store_url=p.store_url, defaults=row is None),
         utm_prefix=prefix, campaign=f"{prefix}_{p.campaign_name}" if prefix else None, channels=eng.SENT_CHANNELS,
         reward=RewardRule(every=rule.every, type=rule.type, value=rule.value,
-                          defaults=row is None or row.reward_every is None),
+                          defaults=row is None or row.reward_every is None, saved_amount=rub.amount if rub else None),
         reports=ReportCoverage(orders=await traffic_reports.coverage(db, store_id, traffic_parser.ORDERS),
                                sources=await traffic_reports.coverage(db, store_id, traffic_parser.SOURCES)),
         messages=Messages(invite=_template(msg.INVITE, row.invite_text if row else None),
@@ -251,7 +251,7 @@ async def _rows(db: AsyncSession, store_id: uuid.UUID, parts: list[ReferralParti
     stats = await referral_orders.purchases(db, store_id)
     issued = await referral_rewards.issued_by_participant(db, store_id)
     program = await db.get(ReferralProgram, store_id)
-    rule = referral_rewards.rule_of(program)
+    rule, _ = await referral_rewards.effective_rule(db, program)
     invite_text = msg.template(msg.INVITE, program.invite_text if program else None)
     reward_text = msg.template(msg.REWARD, program.reward_text if program else None)
     out = []
