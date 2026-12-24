@@ -70,6 +70,7 @@ class PromoOut(BaseModel):
     boosting: bool
     frozen: bool
     in_plan: bool
+    unknown_type: bool = False  # 9.2b: Ozon прислал тип, которого мы не знаем, — показываем без рекомендации
     highlights: list[TermOut] = []  # 2–3 главных условия (9.2a)
     terms: list[TermOut] = []  # все условия — для боковой панели
 
@@ -172,6 +173,7 @@ class PlanOut(BaseModel):
     steps: list[StepOut]
     todo: list[TodoOut]
     timeline: list[SegmentOut]
+    common_count: int = 0  # акций этого товара с общей ценой или скидкой от неё — раздел «Общая цена»
 
 
 class OverviewRow(BaseModel):
@@ -199,6 +201,8 @@ class Overview(BaseModel):
     counts: dict[str, int]
     items: list[OverviewRow]
     settings: LadderSettings
+    common_count: int = 0  # товаров в разделе «Общая цена»
+    own_count: int = 0  # товаров в этом разделе
 
 
 class ChoiceIn(BaseModel):

@@ -5,7 +5,12 @@ from app.models.customer_price import CustomerPrice  # noqa: F401
 from app.models.sync_run import SyncRun  # noqa: F401
 from app.models.warehouse import ProductStock, Warehouse  # noqa: F401
 from app.models.accrual import Accrual, AccrualDay, AccrualType  # noqa: F401
-from app.models.promotion import Promotion, PromotionPriceSnapshot, PromotionProduct  # noqa: F401
+from app.models.promotion import (  # noqa: F401
+    Promotion,
+    PromotionPriceSnapshot,
+    PromotionProduct,
+    PromotionThresholdSnapshot,
+)
 from app.models.report import OzonDocument, Report, ReportFile  # noqa: F401
 from app.models.user_settings import UserSettings  # noqa: F401
 from app.models.product_cost import ProductCost  # noqa: F401
@@ -59,6 +64,7 @@ from app.models.referral import (  # noqa: F401
     ReferralProgram,
     ReferralReward,
 )
+from app.models.limit_plan import LimitPlan, LimitPlanAction, LimitPlanStep, LimitPlanVersion  # noqa: F401
 from app.models.promo_ladder import (  # noqa: F401
     PromoLadder,
     PromoLadderAction,

@@ -41,6 +41,7 @@ export type LadderPromo = {
   boosting: boolean
   frozen: boolean
   in_plan: boolean
+  unknown_type: boolean // 9.2b: тип акции не определён — без рекомендации
   highlights: PromoTerm[] // 2–3 главных условия (9.2a)
   terms: PromoTerm[] // все условия — в боковой панели
 }
@@ -140,6 +141,7 @@ export type Plan = {
   steps: Step[]
   todo: Todo[]
   timeline: Segment[]
+  common_count: number // бустинги этого товара — во вкладке «Общая цена» (9.2b)
 }
 
 export type OverviewTab = 'due' | 'active' | 'can_start' | 'stale' | 'raise' | 'all'
@@ -162,7 +164,14 @@ export type OverviewRow = {
   floor: string | null
   problem: string | null
 }
-export type Overview = { tab: OverviewTab; counts: Record<OverviewTab, number>; items: OverviewRow[]; settings: LadderSettings }
+export type Overview = {
+  tab: OverviewTab
+  counts: Record<OverviewTab, number>
+  items: OverviewRow[]
+  settings: LadderSettings
+  common_count: number // товаров во вкладке «Общая цена» (9.2b)
+  own_count: number
+}
 
 export type ActionStatus = 'preview' | 'blocked' | 'stale' | 'sending' | 'applied' | 'rejected' | 'failed' | 'unknown' | 'skipped' | 'outside'
 export type LadderAction = {

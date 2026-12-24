@@ -101,15 +101,16 @@ def plan_out(plan: svc.Plan, s: lad.Settings, now: datetime) -> PlanOut:
         now_price=min([*live, *([data.price] if data.price else [])]) if live else data.price,
         thresholds=Thresholds(breakeven=th.breakeven, floor=th.floor, floor_by=th.floor_by, target=th.target,
                               anchor=th.anchor, raise_target=lad.raise_target(th, s)) if th else None,
-        settings=_settings(s), has_ladder=data.ladder is not None,
+        settings=_settings(s), has_ladder=data.version is not None,
         version_no=data.version.no if data.version else None,
         saved_at=data.version.created_at if data.version else None, recommended=plan.recommended,
-        stale=plan.stale, problem=plan.problem,
+        stale=plan.stale, problem=plan.problem, common_count=len(data.shared),
         promos=[PromoOut(
             promotion_id=uuid.UUID(p.key), title=p.title, start=p.start, end=p.end, freeze=p.freeze,
             max_price=p.max_price, participating=p.participating, current_price=p.current_price,
             current_margin=econ.margin(p.current_price) if econ and p.current_price else None,
             whole_stock=p.whole_stock, boosting=p.boosting, frozen=p.frozen(now), in_plan=p.key in keys,
+            unknown_type=not data.known(p.key),
             highlights=terms.get(p.key, ([], []))[1], terms=terms.get(p.key, ([], []))[0],
         ) for p in data.promos],
         steps=[StepOut(
@@ -150,7 +151,8 @@ async def overview(tab: Tab = "all", search: str | None = Query(None, max_length
     now = svc._now()
     items = [OverviewRow(**{k: v for k, v in r.items() if k not in ("product", "next")}, product=_ref(r["product"]),
                          next=_todo(r["next"], now) if r["next"] else None) for r in res["items"]]
-    return Overview(tab=tab, counts=res["counts"], items=items, settings=_settings(res["settings"]))
+    return Overview(tab=tab, counts=res["counts"], items=items, settings=_settings(res["settings"]),
+                    common_count=res["common_count"], own_count=res["own_count"])
 
 
 @router.get("/settings", response_model=LadderSettings)

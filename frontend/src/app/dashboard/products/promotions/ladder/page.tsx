@@ -10,12 +10,13 @@ import { FormError } from '@/components/AuthForm'
 import { BackLink } from '@/components/back-link'
 import { CopyText } from '@/components/copy'
 import { SearchBox } from '@/components/filters'
+import { LimitOverviewList, LimitProduct } from '@/components/limit-price'
 import { LadderSettingsForm, SendModal } from '@/components/promo-ladder'
 import { PromoTermsPanel, TermChips, TermsButton } from '@/components/promo-terms'
 import { pctText, rub } from '@/components/reports'
 import { DATA_UPDATED, SyncRefresh } from '@/components/sync'
 import { SortTh, useSort } from '@/components/table'
-import { Badge, Button, EmptyState, HelpTip, PageHeader, Panel, QuickTabs, Skeleton, Stat, StatGrid, Tabs } from '@/components/ui'
+import { Badge, Button, EmptyState, HelpTip, PageHeader, Panel, QuickTabs, Skeleton, Stat, StatGrid, Sub, Tabs } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import {
   BINDING,
@@ -56,6 +57,10 @@ function Ladder() {
   const pathname = usePathname()
   const product = params.get('product')
   const settings = params.get('settings') === '1'
+  // 9.2b: бустинги (одна цена товара на все) — вкладка по умолчанию; лесенка 9.2 — акции со своей ценой
+  const own = params.get('tab') === 'own'
+  const [counts, setCounts] = useState<{ common: number | null; own: number | null }>({ common: null, own: null })
+  const onCounts = useCallback((common: number, mine: number) => setCounts({ common, own: mine }), [])
   const setQuery = (q: Record<string, string | null>) => {
     const next = new URLSearchParams(params.toString())
     Object.entries(q).forEach(([k, v]) => (v === null ? next.delete(k) : next.set(k, v)))
@@ -73,7 +78,7 @@ function Ladder() {
     <div className="mx-auto max-w-7xl">
       <PageHeader
         title="Рекомендуемые акции"
-        description="Лесенка: первая акция цикла — около целевой цены, усиливающие — ниже. Сервис подбирает цены и подсказывает, когда войти, поднять цену или выйти; в Ozon уходит только то, что вы отправите кнопкой."
+        description="Какую цену ставить и когда её менять, чтобы товар был в выгодных акциях. Сервис предлагает, в Ozon уходит только то, что вы отправите кнопкой."
         refresh={<SyncRefresh kinds={['promotions', 'products']} />}
         actions={
           <Button size="sm" onClick={() => setQuery({ settings: settings ? null : '1' })} aria-pressed={settings} data-testid="ladder-settings-toggle">
@@ -97,13 +102,31 @@ function Ladder() {
         </div>
       </PageHeader>
       <div className="space-y-4">
-        <CommonPriceNote />
+        <Tabs
+          label="Вид цены в акции"
+          value={own ? 'own' : 'common'}
+          onChange={(t) => setQuery({ tab: t === 'own' ? 'own' : null, product: null })}
+          items={[
+            { value: 'common', label: 'Общая цена', count: counts.common, title: '«Эластичный» и «Максимальные бустинги»: у товара одна цена на все акции' },
+            { value: 'own', label: 'Своя цена', count: counts.own, title: '«Распродажа стока» и другие акции, где цена задаётся отдельно' },
+          ]}
+          testid="price-kind"
+          itemTestid={(t) => `kind-${t}`}
+        />
         {settings && (
           <Panel title="Настройки лесенки" description="Для всех товаров магазина. Изменили — сохранённые планы помечаются «устарел», их нужно пересчитать." testid="ladder-settings-panel">
             <LadderSettingsForm onSaved={() => setReload((n) => n + 1)} />
           </Panel>
         )}
-        {product ? <ProductLadder id={product} reload={reload} /> : <OverviewList reload={reload} />}
+        {/* список остаётся на странице, пока открыт товар: вернулись — поиск, вкладка и сортировка те же */}
+        <div hidden={own || !!product}>
+          <LimitOverviewList reload={reload} away={own || !!product} onCounts={onCounts} />
+        </div>
+        {own ? (
+          product ? <ProductLadder id={product} reload={reload} /> : <OverviewList reload={reload} onCounts={onCounts} />
+        ) : (
+          product && <LimitProduct key={product} id={product} reload={reload} />
+        )}
       </div>
     </div>
   )
@@ -119,20 +142,6 @@ const TAB_ITEMS: { value: OverviewTab; label: string; tone?: 'bad' | 'warn'; tit
   { value: 'stale', label: 'План устарел', tone: 'warn', title: 'Данные изменились — план нужно пересчитать' },
   { value: 'raise', label: 'Подъём цены', tone: 'warn', title: 'Без акций товар ниже границы — плавный подъём цены' },
 ]
-
-/** 9.2b: у бустингов одна предельная цена на товар — ступени в них лесенка не отправляет. */
-function CommonPriceNote() {
-  return (
-    <div className="rounded-xl border border-warn/30 bg-warn/10 px-4 py-3 text-sm" role="note" data-testid="ladder-common-price">
-      <span className="font-medium">В «Эластичный» и «Максимальный бустинг» лесенка цены не отправляет.</span> У товара в них
-      одна предельная цена: дешёвая ступень снизила бы её сразу во всех. Меняйте цену в{' '}
-      <Link href="/dashboard/products/prices" className="text-accent hover:underline">
-        «Ценах»
-      </Link>
-      : до отправки сервис покажет, в какие акции товар войдёт и из каких выйдет.
-    </div>
-  )
-}
 
 function inTab(r: OverviewRow, tab: OverviewTab): boolean {
   if (tab === 'due') return r.ready > 0 && (r.has_ladder || r.raising)
@@ -155,7 +164,7 @@ const SORT_BY = {
   },
 }
 
-function OverviewList({ reload }: { reload: number }) {
+function OverviewList({ reload, onCounts }: { reload: number; onCounts: (common: number, own: number) => void }) {
   const [data, setData] = useState<Overview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useReturnState<OverviewTab>('ladder.tab', 'all')
@@ -164,9 +173,12 @@ function OverviewList({ reload }: { reload: number }) {
   useEffect(() => {
     api
       .get<Overview>('/promo-ladder', { params: { tab: 'all' } })
-      .then((r) => setData(r.data))
+      .then((r) => {
+        setData(r.data)
+        onCounts(r.data.common_count, r.data.own_count)
+      })
       .catch((err) => setError(errorMessage(err)))
-  }, [reload])
+  }, [reload, onCounts])
 
   const q = search.trim().toLowerCase()
   const shown = useMemo(
@@ -186,8 +198,8 @@ function OverviewList({ reload }: { reload: number }) {
     return (
       <Panel>
         <EmptyState title="Пока не с чем строить лесенку" testid="ladder-empty">
-          Лесенка строится из акций, где товар — кандидат или участник. Обновите акции (справа вверху) и укажите себестоимость
-          товаров — без неё цену ступени не посчитать.
+          Здесь — акции, где цена задаётся отдельно от цены товара, например «Распродажа стока». Таких сейчас нет; бустинги — во
+          вкладке «Общая цена».
         </EmptyState>
       </Panel>
     )
@@ -228,7 +240,7 @@ function OverviewList({ reload }: { reload: number }) {
 }
 
 function OverviewLine({ r }: { r: OverviewRow }) {
-  const href = `${LADDER_HREF}?product=${r.product.id}`
+  const href = `${LADDER_HREF}?tab=own&product=${r.product.id}`
   const t = r.next
   return (
     <tr className="align-top hover:bg-soft/60" data-testid="ladder-row">
@@ -378,7 +390,7 @@ function ProductLadder({ id, reload }: { id: string; reload: number }) {
 
   return (
     <div className="space-y-4" data-testid="ladder-product">
-      <BackLink href={LADDER_HREF} label="Рекомендуемые акции" testid="ladder-back" />
+      <BackLink href={`${LADDER_HREF}?tab=own`} label="Своя цена" testid="ladder-back" />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-lg font-semibold" data-testid="ladder-product-name">
@@ -389,6 +401,11 @@ function ProductLadder({ id, reload }: { id: string; reload: number }) {
             <Link href={`/dashboard/products/${plan.product.id}`} className="hover:text-accent">
               Статистика товара →
             </Link>
+            {plan.common_count > 0 && (
+              <Link href={`${LADDER_HREF}?product=${plan.product.id}`} className="hover:text-accent" data-testid="ladder-to-common">
+                Бустинги с общей ценой: {plan.common_count} →
+              </Link>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -595,7 +612,7 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                 />
                 <span
                   className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold tabular-nums ${t.ready ? 'bg-accent text-on-accent' : 'bg-soft text-muted'}`}
-                  title={t.ready ? 'Можно отправить сейчас' : t.locked ? 'Лесенка не отправляет: у бустингов общая цена' : 'Позже — по очереди лесенки'}
+                  title={t.ready ? 'Можно отправить сейчас' : 'Позже — по очереди лесенки'}
                   data-testid="ladder-todo-no"
                 >
                   {i + 1}
@@ -604,7 +621,6 @@ function TodoPanel({ plan, picked, setPicked, canPick, keyOf, needsSave, onSend 
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{t.title}</span>
                     <Badge tone={t.kind === 'wait' || t.kind === 'cabinet' ? 'muted' : 'accent'}>{KIND_BADGE[t.kind]}</Badge>
-                    {t.locked && <Badge tone="warn">не отправляем: общая цена</Badge>}
                     {t.urgent && <Badge tone="bad">срочно</Badge>}
                   </div>
                   <div className="mt-0.5 text-sm text-muted">{t.reason}</div>
@@ -774,7 +790,10 @@ function StepsPanel({ plan, choices, busy, onChange }: { plan: Plan; choices: Ch
                   <PromoTitle title={p.title} id={p.promotion_id} start={p.start} end={p.end} freeze={p.freeze} />
                   <PromoTerms highlights={p.highlights} onOpen={() => setTermsOf(p.promotion_id)} />
                 </td>
-                <td className="px-3 py-2">{p.participating ? <Badge tone="muted">участвует, не по плану</Badge> : 'не в плане'}</td>
+                <td className="px-3 py-2">
+                  {p.participating ? <Badge tone="muted">участвует, не по плану</Badge> : 'не в плане'}
+                  {p.unknown_type && <Sub>тип не определён: рекомендации нет</Sub>}
+                </td>
                 <td className="px-3 py-2 text-right tabular-nums">{rub(p.max_price)}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p.participating ? rub(p.current_price) : '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{p.current_margin !== null ? pctText(p.current_margin) : '—'}</td>

@@ -322,7 +322,7 @@ def describe(
 
     if type_ == det.PROMO_LADDER:
         who = product_name or d.get("name") or d.get("offer_id") or "товар"
-        link = "/dashboard/products/promotions/ladder" + (f"?product={product_id}" if product_id else "")
+        link = "/dashboard/products/promotions/ladder?tab=own" + (f"&product={product_id}" if product_id else "")
         deadline = d.get("deadline")
         until = f" Срок — до {_time(deadline)}." if deadline else ""
         return Text(f"{who}: {d.get('title') or 'лесенка акций'}", f"{d.get('reason') or ''}{until}".strip(), link)

@@ -87,7 +87,7 @@ export const NAV: NavSection[] = [
           {
             href: '/dashboard/products/promotions/ladder',
             label: 'Рекомендуемые акции',
-            description: 'Лесенка: по какой цене входить в акции, когда поднять цену или выйти',
+            description: 'Какую цену ставить и когда менять, чтобы быть в выгодных акциях',
           },
         ],
       },

@@ -223,6 +223,9 @@ async def join_preview(
         others = [o for o in (await limit_price.load_offers(db, user_id, [t.product.id])).get(t.product.id, [])
                   if o.key != str(t.promo.id)]
         warnings.append(common.entry_text(action_price, regular))
+        if regular is not None and common.next_price(regular, action_price) != action_price:
+            errors.append(f"Это изменит цену товара больше чем на {price_safety.MAX_CHANGE_PCT} % за раз — сначала "
+                          f"{rub(common.next_price(regular, action_price))}: защита та же, что в «Ценах».")
         warnings += limit_price.warnings(others, regular, action_price)
         if lowered := common.restriction_text(action_price, positive(snap.min_price) if snap else None):
             warnings.append(lowered)

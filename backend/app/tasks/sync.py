@@ -117,6 +117,11 @@ def sync_promotions_for_user(user_id: str, run_id: str | None = None) -> dict:
     return asyncio.run(_sync_for_user("promotions", user_id, run_id))
 
 
+def recheck_promotions_later(user_id: str, seconds: int = 240) -> None:
+    """Загрузить акции магазина через несколько минут: Ozon обрабатывает новую цену 1–3 минуты (шаг 9.2b)."""
+    sync_promotions_for_user.apply_async(args=[user_id], countdown=seconds)
+
+
 @celery_app.task(name="tasks.sync_promotions_all")
 def sync_promotions_all() -> int:
     return _fan_out("promotions", sync_promotions_for_user)

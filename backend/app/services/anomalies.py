@@ -298,6 +298,8 @@ async def _ladder(db: AsyncSession, ctx: Context) -> list[det.Check]:
     lctx = await promo_ladder.load(db, ctx.user_id, ids, ctx.now)
     items: list[det.LadderItem] = []
     for data in lctx.products.values():
+        if data.version is None:  # все ступени были в бустингах — теперь это план общей цены (9.2b)
+            continue
         plan = promo_ladder.build(data, lctx.settings, lctx.now)
         p = data.product
         for t in plan.todo:

@@ -173,67 +173,13 @@ export function PriceChangeModal({ product, current, onClose, onDone }: Props) {
         {p && (
           <div className={`space-y-3 ${stale ? 'opacity-60' : ''}`} data-testid="price-preview-result">
             {stale && <p className="text-warn">Цена или комментарий изменились — рассчитайте последствия заново.</p>}
-            <dl className="grid grid-cols-[1fr_auto_auto] items-baseline gap-x-4 gap-y-1.5" data-testid="price-figures">
-              <span />
-              <dt className="text-right text-xs text-faint">было</dt>
-              <dt className="text-right text-xs text-faint">станет</dt>
-              <dt className="text-muted">Цена</dt>
-              <dd className="text-right tabular-nums">{rub(p.price_before)}</dd>
-              <dd className="text-right font-medium tabular-nums">
-                {rub(p.price_after)}
-                {p.change_pct !== null && (
-                  <span className="block text-xs font-normal text-muted">
-                    {rubSigned(p.change_rub)} · {Number(p.change_pct) > 0 ? '+' : ''}
-                    {pctText(p.change_pct)}
-                  </span>
-                )}
-              </dd>
-              <dt className="text-muted">Останется с 1 шт.</dt>
-              <dd className={`text-right tabular-nums ${tone(p.profit_before)}`}>{rub(p.profit_before)}</dd>
-              <dd className={`text-right font-medium tabular-nums ${tone(p.profit_after)}`} data-testid="price-profit-after">
-                {rub(p.profit_after)}
-              </dd>
-              <dt className="text-muted">Маржа</dt>
-              <dd className="text-right tabular-nums">{pctText(p.margin_before)}</dd>
-              <dd className="text-right font-medium tabular-nums">{pctText(p.margin_after)}</dd>
-            </dl>
-            {p.margin_note && <p className="text-xs text-muted">{p.margin_note}</p>}
-            <ul className="space-y-0.5 text-xs text-muted">
-              {(p.min_price || p.target_price) && (
-                <li>
-                  Ваша минимальная цена {rub(p.min_price)}, целевая {rub(p.target_price)} — по расчёту цены.
-                </li>
-              )}
-              {p.allowed_from && p.allowed_to && (
-                <li>
-                  За один раз сейчас можно от {rub(p.allowed_from)} до {rub(p.allowed_to)} (не больше 20 %, не ниже себестоимости с
-                  НДС × 2{p.old_price ? ', ниже зачёркнутой' : ''}).
-                </li>
-              )}
-              {p.old_price && <li>Зачёркнутая цена (до скидки) {rub(p.old_price)} — не меняется.</li>}
-              <li>
-                {p.price_fresh ? 'Текущую цену проверили в Ozon только что.' : 'Текущую цену в Ozon сейчас не проверить — расчёт по последним данным.'}
-              </li>
-            </ul>
+            <PreviewFigures p={p} />
             {nearest && (
               <button type="button" onClick={() => fill(nearest)} className="text-xs text-accent hover:underline" data-testid="price-nearest">
                 Поставить ближайшую допустимую: {rub(nearest)}
               </button>
             )}
-            {p.errors.length > 0 && (
-              <ul className="space-y-1 rounded-lg bg-bad/10 px-3 py-2 text-bad" data-testid="price-errors">
-                {p.errors.map((e) => (
-                  <li key={e}>{e}</li>
-                ))}
-              </ul>
-            )}
-            {p.warnings.length > 0 && (
-              <ul className="space-y-1 rounded-lg bg-warn/10 px-3 py-2" data-testid="price-warnings">
-                {p.warnings.map((w) => (
-                  <li key={w}>{w}</li>
-                ))}
-              </ul>
-            )}
+            <PreviewNotes p={p} />
             {p.can_apply && !stale && (
               <p className={`text-xs ${expired ? 'text-warn' : 'text-faint'}`}>
                 {expired ? 'Предпросмотр устарел — рассчитайте последствия заново.' : `Предпросмотр действует до ${time(p.expires_at)}.`}
@@ -262,6 +208,78 @@ export function PriceChangeModal({ product, current, onClose, onDone }: Props) {
         </div>
       </div>
     </Modal>
+  )
+}
+
+/** Было → станет, маржа и пределы — для окна цены и отправки плана общей цены (9.2b). */
+export function PreviewFigures({ p }: { p: PricePreview }) {
+  return (
+    <>
+      <dl className="grid grid-cols-[1fr_auto_auto] items-baseline gap-x-4 gap-y-1.5" data-testid="price-figures">
+        <span />
+        <dt className="text-right text-xs text-faint">было</dt>
+        <dt className="text-right text-xs text-faint">станет</dt>
+        <dt className="text-muted">Цена</dt>
+        <dd className="text-right tabular-nums">{rub(p.price_before)}</dd>
+        <dd className="text-right font-medium tabular-nums">
+          {rub(p.price_after)}
+          {p.change_pct !== null && (
+            <span className="block text-xs font-normal text-muted">
+              {rubSigned(p.change_rub)} · {Number(p.change_pct) > 0 ? '+' : ''}
+              {pctText(p.change_pct)}
+            </span>
+          )}
+        </dd>
+        <dt className="text-muted">Останется с 1 шт.</dt>
+        <dd className={`text-right tabular-nums ${tone(p.profit_before)}`}>{rub(p.profit_before)}</dd>
+        <dd className={`text-right font-medium tabular-nums ${tone(p.profit_after)}`} data-testid="price-profit-after">
+          {rub(p.profit_after)}
+        </dd>
+        <dt className="text-muted">Маржа</dt>
+        <dd className="text-right tabular-nums">{pctText(p.margin_before)}</dd>
+        <dd className="text-right font-medium tabular-nums">{pctText(p.margin_after)}</dd>
+      </dl>
+      {p.margin_note && <p className="text-xs text-muted">{p.margin_note}</p>}
+      <ul className="space-y-0.5 text-xs text-muted">
+        {(p.min_price || p.target_price) && (
+          <li>
+            Ваша минимальная цена {rub(p.min_price)}, целевая {rub(p.target_price)} — по расчёту цены.
+          </li>
+        )}
+        {p.allowed_from && p.allowed_to && (
+          <li>
+            За один раз сейчас можно от {rub(p.allowed_from)} до {rub(p.allowed_to)} (не больше 20 %, не ниже себестоимости с
+            НДС × 2{p.old_price ? ', ниже зачёркнутой' : ''}).
+          </li>
+        )}
+        {p.old_price && <li>Зачёркнутая цена (до скидки) {rub(p.old_price)} — не меняется.</li>}
+        <li>
+          {p.price_fresh ? 'Текущую цену проверили в Ozon только что.' : 'Текущую цену в Ozon сейчас не проверить — расчёт по последним данным.'}
+        </li>
+      </ul>
+    </>
+  )
+}
+
+/** Ошибки (отправить нельзя) и предупреждения предпросмотра. */
+export function PreviewNotes({ p }: { p: PricePreview }) {
+  return (
+    <>
+      {p.errors.length > 0 && (
+        <ul className="space-y-1 rounded-lg bg-bad/10 px-3 py-2 text-bad" data-testid="price-errors">
+          {p.errors.map((e) => (
+            <li key={e}>{e}</li>
+          ))}
+        </ul>
+      )}
+      {p.warnings.length > 0 && (
+        <ul className="space-y-1 rounded-lg bg-warn/10 px-3 py-2" data-testid="price-warnings">
+          {p.warnings.map((w) => (
+            <li key={w}>{w}</li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }
 
