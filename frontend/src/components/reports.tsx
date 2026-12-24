@@ -2,7 +2,7 @@
 import Link from 'next/link'
 
 import { CostTemplateButton } from '@/components/CostTemplateButton'
-import { Badge, Panel, Stat, StatGrid, Sub } from '@/components/ui'
+import { Badge, HelpTip, Panel, Stat, StatGrid, Sub } from '@/components/ui'
 import { MARGIN, PROFIT } from '@/lib/profit-terms'
 import { CopyText } from '@/components/copy'
 import { useCostLabel } from '@/lib/settings'
@@ -54,6 +54,9 @@ export type PnL = {
   data_source: string
 }
 
+/** Полная цена продаж — база процентов трат, и реальная комиссия Ozon (backend engine/ozon_price). */
+export type OzonPrice = { full: string; sales: number; missing: number; commission: string; returned: string }
+
 export type ArticleSales = {
   name: string
   sku: string
@@ -72,6 +75,7 @@ export type ReportUnits = {
 
 export type ReportSummary = {
   by_type: Record<string, string>
+  ozon_price: OzonPrice | null
   by_article: Record<string, ArticleSales>
   missing_cost: { article: string; sku: string; name: string; qty: number }[]
   warnings: string[]
@@ -126,6 +130,66 @@ export const isRevenueType = (name: string) => ['выручка', 'сумма р
 
 export const pctText = (v: string | null) =>
   v === null ? '—' : `${Number(v).toLocaleString('ru-RU', { maximumFractionDigits: 2 }).replace('-', '−')} %`
+
+/** Процент от выручки, со знаком суммы — одинаково в P&L отчёта и P&L за период; выручки нет — null («—»). */
+const ofBase = (value: string | number, base: string | null) =>
+  base === null || Number(base) <= 0 ? null : String((Number(value) / Number(base)) * 100)
+
+/** Заголовок колонки процентов: полная цена (от неё комиссию считает Ozon) или, если её в данных нет, выручка. */
+export function PctHead({ price }: { price: OzonPrice | null }) {
+  if (!price) return <>% от выручки</>
+  return (
+    <>
+      % от цены{' '}
+      <span className="inline-block align-middle font-normal">
+        <HelpTip label="От чего считаются проценты" testid="pct-help">
+          Полная цена проданного: {rub(price.full)}. Это ваша цена до скидки Ozon покупателю, от неё Ozon считает комиссию. Прибыль и
+          маржа: от выручки.
+        </HelpTip>
+      </span>
+    </>
+  )
+}
+
+/** Маленькая плашка у комиссии: сколько Ozon взял на деле — после баллов за скидки и «Пересчёта стоимости услуг». */
+export function RealCommission({ price }: { price: OzonPrice | null }) {
+  if (!price || Number(price.commission) === 0) return null
+  const real = Number(price.commission) + Number(price.returned)
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1 align-middle font-normal sm:ml-1.5" data-testid="real-commission">
+      <Badge tone={real > 0 ? 'ok' : 'muted'}>
+        реально: {real > 0 && '+'}
+        {pctText(ofBase(real, price.full))}
+      </Badge>
+      <HelpTip label="Реальная комиссия Ozon">
+        Комиссия за проданное {rubSigned(price.commission)}, Ozon вернул за свою скидку {rubSigned(price.returned)}. Итого{' '}
+        {rubSigned(real)}{real > 0 ? ': вернул больше, чем взял' : ''}. Возвраты покупателей не входят.
+      </HelpTip>
+    </span>
+  )
+}
+
+/** Часть продаж без полной цены (данные Ozon API): проценты трат по ним завышены — говорим об этом. */
+export function PriceNote({ price }: { price: OzonPrice | null }) {
+  if (!price || price.missing === 0) return null
+  return (
+    <p className="px-5 pt-3 text-xs text-warn" data-testid="price-note">
+      Полной цены нет у продаж: {price.missing} из {price.sales}. По ним взята цена покупателя, поэтому проценты трат завышены.
+    </p>
+  )
+}
+
+/** «?» у статьи начислений: какую долю она занимает среди всех доходов или всех удержаний Ozon. */
+function GroupShare({ name, value, pct }: { name: string; value: string; pct: Record<string, string> }) {
+  if (Number(value) === 0 || pct[name] === undefined) return null
+  return (
+    <span className="ml-1.5 inline-block align-middle font-normal">
+      <HelpTip label={`Доля статьи «${name}»`} testid="group-share">
+        {pctText(pct[name])} всех {Number(value) > 0 ? 'доходов' : 'удержаний Ozon'}
+      </HelpTip>
+    </span>
+  )
+}
 
 /** Пять главных цифр P&L: откуда они взяты — подсказки под суммами. */
 export type FiguresData = {
@@ -277,21 +341,25 @@ const TONE = { ok: 'text-ok', bad: 'text-bad', accent: 'text-accent' } as const
 /** Предупреждения P&L для списка на странице: «налог не задан» уже видно в цифрах — не повторяем. */
 export const pnlWarnings = (report: ReportItem) => report.pnl.warnings.filter((w) => !w.startsWith('Налог не задан'))
 
-/** Расчёт остатка по шагам: пришло от Ozon − себестоимость с НДС − налог − НДС; проценты — от выручки. */
-export function PnLBreakdown({ report }: { report: ReportItem }) {
+/** Расчёт остатка по шагам: пришло от Ozon − себестоимость с НДС − налог − НДС; проценты трат — от полной цены, прибыль —
+ *  от выручки (маржа). */
+export function PnLBreakdown({ report }: { report: ReportDetail }) {
   const { pnl } = report
+  const price = report.summary.ozon_price
+  const base = price?.full ?? report.revenue_base
   const costLabel = useCostLabel()
-  const rows: { label: string; value: string | null; pct: string | null; strong?: boolean; tone?: 'ok' | 'bad' | 'accent' }[] = [
+  const rows: { label: string; value: string | null; pct: string | null; strong?: boolean; margin?: boolean; tone?: 'ok' | 'bad' | 'accent' }[] = [
     { label: 'Пришло от Ozon', value: pnl.effective_total, pct: null },
-    { label: `− ${costLabel}`, value: pnl.owed, pct: pnl.pct_of_revenue.owed },
-    { label: `= ${PROFIT.ozon.label}`, value: pnl.profit_before_tax, pct: pnl.pct_of_revenue.profit_before_tax, strong: true, tone: 'accent' },
-    { label: '− Налог', value: pnl.tax, pct: pnl.pct_of_revenue.tax },
-    ...(Number(pnl.vat) > 0 ? [{ label: '− НДС к уплате', value: pnl.vat, pct: pnl.pct_of_revenue.vat }] : []),
+    { label: `− ${costLabel}`, value: pnl.owed, pct: ofBase(pnl.owed, base) },
+    { label: `= ${PROFIT.ozon.label}`, value: pnl.profit_before_tax, pct: pnl.pct_of_revenue.profit_before_tax, strong: true, margin: true, tone: 'accent' },
+    { label: '− Налог', value: pnl.tax, pct: pnl.tax === null ? null : ofBase(pnl.tax, base) },
+    ...(Number(pnl.vat) > 0 ? [{ label: '− НДС к уплате', value: pnl.vat, pct: ofBase(pnl.vat ?? 0, base) }] : []),
     {
       label: `= ${PROFIT.ozonNet.label}`,
       value: pnl.net,
       pct: pnl.pct_of_revenue.net,
       strong: true,
+      margin: true,
       tone: pnl.net === null ? undefined : Number(pnl.net) < 0 ? ('bad' as const) : ('ok' as const),
     },
   ]
@@ -315,7 +383,9 @@ export function PnLBreakdown({ report }: { report: ReportItem }) {
             <tr>
               <th className="px-5 py-2 font-medium" />
               <th className="px-5 py-2 text-right font-medium">₽</th>
-              <th className="px-5 py-2 text-right font-medium">% от выручки</th>
+              <th className="px-5 py-2 text-right font-medium">
+                <PctHead price={price} />
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -325,7 +395,10 @@ export function PnLBreakdown({ report }: { report: ReportItem }) {
                 <td className={`whitespace-nowrap px-5 py-2.5 text-right tabular-nums ${r.tone ? TONE[r.tone] : ''}`}>
                   {r.value === null ? 'не задан' : rub(r.value)}
                 </td>
-                <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums text-muted">{pctText(r.pct)}</td>
+                <td className="whitespace-nowrap px-5 py-2.5 text-right tabular-nums text-muted">
+                  {pctText(r.pct)}
+                  {price && r.margin && r.pct !== null && <MarginNote />}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -410,37 +483,46 @@ export function Warnings({ items }: { items: string[] }) {
   )
 }
 
-/** Начисления по типам; pct — доля в своей группе (доходы и расходы — каждая 100 %). */
-export function ByTypeTable({ byType, pct }: { byType: Record<string, string>; pct?: Record<string, string> }) {
+/** Начисления по типам: процент — от полной цены (нет её — от выручки), доля среди доходов или удержаний (share) — в «?». */
+export function ByTypeTable({ byType, revenue, price, share }: {
+  byType: Record<string, string>
+  revenue: string | null
+  price: OzonPrice | null
+  share: Record<string, string>
+}) {
+  const base = price?.full ?? revenue
+  const commission = commissionType(byType)
   const rows = Object.entries(byType)
   const income = rows.filter(([, v]) => Number(v) >= 0).sort((a, b) => Number(b[1]) - Number(a[1]))
   const expense = rows.filter(([, v]) => Number(v) < 0).sort((a, b) => Number(a[1]) - Number(b[1]))
   // по умолчанию — доходы, потом расходы, крупные первыми; в заголовке — сортировка по любой колонке
-  const s = useSort([...income, ...expense], { name: ([n]) => n, value: ([, v]) => num(v), pct: ([n]) => num(pct?.[n]) })
+  const s = useSort([...income, ...expense], { name: ([n]) => n, value: ([, v]) => num(v), pct: ([, v]) => num(ofBase(v, base)) })
   return (
-    <Panel flush title="Начисления по типам">
+    <Panel flush title="Начисления по типам" className="overflow-visible" testid="by-type">
       <table className="w-full text-sm">
         <thead className="bg-soft/60 text-left text-xs font-medium text-muted">
           <tr>
-            <SortTh {...s.th('name')} kind="text" className="px-5 py-2 font-medium">
+            <SortTh {...s.th('name')} kind="text" className="py-2 pl-5 pr-2 font-medium sm:pr-5">
               Начисление
             </SortTh>
-            <SortTh {...s.th('value')} align="right" className="px-5 py-2 font-medium">
+            <SortTh {...s.th('value')} align="right" className="px-2 py-2 font-medium sm:px-5">
               ₽
             </SortTh>
-            {pct && (
-              <SortTh {...s.th('pct')} align="right" className="w-20 px-5 py-2 font-medium" title="Доля в своей группе: доходы и расходы — каждая 100 %">
-                Доля
-              </SortTh>
-            )}
+            <SortTh {...s.th('pct')} align="right" sub={price ? 'от цены' : 'от выручки'} testid="sort-type-pct" className="py-2 pl-2 pr-5 font-medium sm:pl-5">
+              %
+            </SortTh>
           </tr>
         </thead>
         <tbody>
           {s.rows.map(([name, value]) => (
             <tr key={name} className="border-t border-line">
-              <td className="px-5 py-2">{name}</td>
-              <td className={`whitespace-nowrap px-5 py-2 text-right tabular-nums ${Number(value) < 0 ? 'text-bad' : 'text-ok'}`}>{rubSigned(value)}</td>
-              {pct && <td className="w-20 whitespace-nowrap px-5 py-2 text-right tabular-nums text-muted">{pctText(pct[name] ?? null)}</td>}
+              <td className="py-2 pl-5 pr-2 sm:pr-5">
+                {name}
+                <GroupShare name={name} value={value} pct={share} />
+                {name === commission && <RealCommission price={price} />}
+              </td>
+              <td className={`whitespace-nowrap px-2 py-2 text-right tabular-nums sm:px-5 ${Number(value) < 0 ? 'text-bad' : 'text-ok'}`}>{rubSigned(value)}</td>
+              <td className="whitespace-nowrap py-2 pl-2 pr-5 text-right tabular-nums text-muted sm:pl-5">{pctText(ofBase(value, base))}</td>
             </tr>
           ))}
         </tbody>
@@ -470,9 +552,10 @@ export const rubSigned = (v: string | number | null) => {
 
 const ROW = 'grid grid-cols-[1fr_3.75rem_7rem] items-center gap-2 px-3 py-1.5 text-[13px] sm:grid-cols-[1fr_6rem_9.5rem] sm:text-sm'
 
-function Row({ label, pct, value, className = '', valueClass = '', testid }: {
+function Row({ label, pct, margin, value, className = '', valueClass = '', testid }: {
   label: React.ReactNode
   pct: string
+  margin?: boolean // процент — от выручки, а не от полной цены
   value: string
   className?: string
   valueClass?: string
@@ -481,25 +564,38 @@ function Row({ label, pct, value, className = '', valueClass = '', testid }: {
   return (
     <div className={`${ROW} rounded-md ${className}`} data-testid={testid}>
       <span className="min-w-0 hyphens-auto break-words">{label}</span>
-      <span className="text-right tabular-nums text-muted">{pct}</span>
+      <span className="whitespace-nowrap text-right text-xs tabular-nums text-muted sm:text-sm">
+        {pct}
+        {margin && <MarginNote />}
+      </span>
       <span className={`whitespace-nowrap text-right tabular-nums ${valueClass}`}>{value}</span>
     </div>
   )
 }
 
+/** Подпись под процентом прибыли: он от выручки, в отличие от процентов трат рядом. */
+export const MarginNote = () => <span className="block text-[11px] font-normal text-faint">от выручки</span>
+
+/** Статья комиссии, у которой стоит плашка реальной комиссии: «Вознаграждение за продажу». */
+const commissionType = (byType: Record<string, string>) =>
+  Object.keys(byType).find((n) => n.toLowerCase().startsWith('вознаграждение') && Number(byType[n]) < 0)
+
 const SectionLabel = ({ children }: { children: React.ReactNode }) => (
   <div className="px-3 pb-0.5 pt-3 text-xs font-medium text-muted">{children}</div>
 )
 
-/** Начисления по типам и P&L (как в калькуляторе): доходы и расходы Ozon — каждая группа 100 %,
- *  итог — сколько пришло от Ozon, ниже P&L с процентом от выручки: прибыль синим, остаток зелёным или красным. */
-export function PnLTable({ byType, pnl, revenue, manual }: {
+/** Начисления по типам и P&L (как в калькуляторе): доходы и расходы Ozon, сколько пришло, ниже — P&L. Проценты — от полной
+ *  цены, от которой комиссию считает Ozon (нет её — от выручки), со знаком суммы; прибыль — от выручки (маржа). */
+export function PnLTable({ byType, pnl, revenue, price, manual }: {
   byType: Record<string, string>
   pnl: PnL
   revenue: string | null
+  price: OzonPrice | null
   manual: boolean
 }) {
   const costLabel = useCostLabel()
+  const base = price?.full ?? revenue
+  const commission = commissionType(byType)
   const entries = Object.entries(byType)
   const income = entries.filter(([, v]) => Number(v) > 0).sort((a, b) => Number(b[1]) - Number(a[1]))
   const expense = entries.filter(([, v]) => Number(v) <= 0).sort((a, b) => Number(a[1]) - Number(b[1]))
@@ -507,21 +603,29 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
   const expenseSum = expense.reduce((s, [, v]) => s + Number(v), 0)
   const received = Number(pnl.effective_total)
   const net = pnl.net === null ? null : Number(pnl.net)
-  const pct = (name: string) => pctText(pnl.by_type_pct[name] ?? null)
+  const label = (name: string, v: string) => (
+    <>
+      {name}
+      <GroupShare name={name} value={v} pct={pnl.by_type_pct} />
+      {name === commission && <RealCommission price={price} />}
+    </>
+  )
   return (
     <section className="pb-3" data-testid="pnl-table">
       <div className="px-1 sm:px-2">
         <div className={`${ROW} rounded-md bg-soft/60 text-xs font-medium text-muted`}>
           <span>Тип начисления</span>
-          <span className="text-right">% группы</span>
+          <span className="text-right">
+            <PctHead price={price} />
+          </span>
           <span className="text-right">Сумма</span>
         </div>
         {income.length > 0 && <SectionLabel>Доходы · итого {rub(String(incomeSum))}</SectionLabel>}
         {income.map(([name, v]) => (
           <Row
             key={name}
-            label={name}
-            pct={pct(name)}
+            label={label(name, v)}
+            pct={pctText(ofBase(v, base))}
             value={rubSigned(v)}
             valueClass="text-ok"
             className={`hover:bg-soft ${isRevenueType(name) ? 'font-semibold' : ''}`}
@@ -530,21 +634,22 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
         ))}
         {expense.length > 0 && <SectionLabel>Расходы Ozon · итого {rub(String(Math.abs(expenseSum)))}</SectionLabel>}
         {expense.map(([name, v]) => (
-          <Row key={name} label={name} pct={pct(name)} value={rubSigned(v)} valueClass="text-bad" className="hover:bg-soft" testid="type-row" />
+          <Row key={name} label={label(name, v)} pct={pctText(ofBase(v, base))} value={rubSigned(v)} valueClass="text-bad" className="hover:bg-soft" testid="type-row" />
         ))}
         <Row
           label={manual ? 'Итого к получению от Ozon (введено вручную)' : 'Итого к получению от Ozon'}
-          pct={incomeSum > 0 ? pctText(String((Math.abs(received) / incomeSum) * 100)) : '—'}
+          pct={pctText(ofBase(pnl.effective_total, base))}
           value={rubSigned(pnl.effective_total)}
           className="mt-2 bg-soft/60 font-semibold"
           valueClass={received < 0 ? 'text-bad' : 'text-ok'}
           testid="received-row"
         />
-        <SectionLabel>P&amp;L · % от выручки{revenue !== null ? ` (${rub(revenue)})` : ''}</SectionLabel>
-        <Row label={costLabel} pct={pctText(pnl.pct_of_revenue.owed)} value={rubSigned(-Number(pnl.owed))} valueClass="text-bad" />
+        <SectionLabel>P&amp;L</SectionLabel>
+        <Row label={costLabel} pct={pctText(ofBase(-Number(pnl.owed), base))} value={rubSigned(-Number(pnl.owed))} valueClass="text-bad" />
         <Row
           label={PROFIT.ozon.label}
           pct={pctText(pnl.pct_of_revenue.profit_before_tax)}
+          margin={price !== null}
           value={rubSigned(pnl.profit_before_tax)}
           className="bg-accent/10 font-semibold text-accent"
           testid="profit-row"
@@ -563,14 +668,15 @@ export function PnLTable({ byType, pnl, revenue, manual }: {
             value="—"
           />
         ) : (
-          <Row label={pnl.tax_title ? `Налог · ${pnl.tax_title}` : 'Налог'} pct={pctText(pnl.pct_of_revenue.tax)} value={rubSigned(-Number(pnl.tax))} valueClass="text-warn" />
+          <Row label={pnl.tax_title ? `Налог · ${pnl.tax_title}` : 'Налог'} pct={pctText(ofBase(-Number(pnl.tax), base))} value={rubSigned(-Number(pnl.tax))} valueClass="text-warn" />
         )}
         {Number(pnl.vat) > 0 && (
-          <Row label="НДС к уплате" pct={pctText(pnl.pct_of_revenue.vat)} value={rubSigned(-Number(pnl.vat))} valueClass="text-warn" />
+          <Row label="НДС к уплате" pct={pctText(ofBase(-Number(pnl.vat), base))} value={rubSigned(-Number(pnl.vat))} valueClass="text-warn" />
         )}
         <Row
           label={net === null ? `${PROFIT.ozonNet.label} — налог не задан` : `${PROFIT.ozonNet.label} · ${MARGIN.after.label.toLowerCase()} ${pctText(pnl.margin)}`}
           pct={pctText(pnl.pct_of_revenue.net)}
+          margin={price !== null && net !== null}
           value={net === null ? '—' : rub(pnl.net)}
           className={`mt-2 border font-semibold ${
             net === null ? 'border-line' : net < 0 ? 'border-bad bg-bad/10 text-bad' : 'border-ok bg-ok/10 text-ok'

@@ -30,6 +30,16 @@ class MissingCost(BaseModel):
     qty: int
 
 
+class OzonPrice(BaseModel):
+    """Полная цена продаж — от неё Ozon считает комиссию, а P&L — проценты трат; и реальная комиссия (engine/ozon_price)."""
+
+    full: Decimal  # полная цена (до скидки Ozon покупателю) × шт. по всем продажам
+    sales: int  # строк продаж
+    missing: int  # из них без полной цены: взято, сколько заплатил покупатель
+    commission: Decimal  # комиссия за проданное, со знаком минус
+    returned: Decimal  # сколько из неё Ozon вернул: баллы за скидки и «Пересчёт стоимости услуг»
+
+
 class NormalizedReportData(BaseModel):
     report_type: ReportType
     period: str = Field(description="Период как в отчёте, например «07.09.2026-13.09.2026»")
@@ -40,6 +50,7 @@ class NormalizedReportData(BaseModel):
     cost_sales: Decimal = Field(description="Себестоимость проданного без НДС (только известная)")
     by_type: dict[str, Decimal]
     late_points: Decimal = Field(Decimal(0), description="Из «Баллов за скидки» — начислено с 01.12.2026: не доход для налога")
+    ozon_price: OzonPrice | None = Field(None, description="Полная цена продаж; null — в отчёте её нет")
     by_article: dict[str, ArticleSales]
     missing_cost: list[MissingCost]
     warnings: list[str]

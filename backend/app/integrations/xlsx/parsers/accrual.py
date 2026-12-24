@@ -9,7 +9,7 @@
 from collections.abc import Sequence
 from decimal import Decimal
 
-from app.engine import accrual_types
+from app.engine import accrual_types, ozon_price
 from app.integrations.xlsx.common import (
     ReportParseError,
     Row,
@@ -28,6 +28,7 @@ from app.integrations.xlsx.detector import Detection
 from app.integrations.xlsx.parsers.base import AccrualLine, ParsedReport, SalesLedger, money
 from app.schemas.report import NormalizedReportData
 
+PRICE_TITLES = ("цена продавца", "предельная цена")  # полная цена за штуку, до скидки Ozon: старый и новый формат
 COL_ALIASES: dict[str, tuple[str, ...]] = {
     "type": ("тип начислен",),
     "sum": ("сумма итого", "итого, руб", "сумма, руб"),
@@ -37,6 +38,7 @@ COL_ALIASES: dict[str, tuple[str, ...]] = {
     "qty": ("количество", "кол-во", "кол во"),
     "date": ("дата начислен",),
     "id": ("id начислен", "номер начислен"),
+    "price": PRICE_TITLES,
 }
 REQUIRED = {"type": "Тип начисления", "sum": "Сумма итого, руб."}
 
@@ -53,6 +55,18 @@ def find_column(header: Row, aliases: Sequence[str]) -> int | None:
 def column_map(header: Row) -> dict[str, int]:
     found = {name: find_column(header, aliases) for name, aliases in COL_ALIASES.items()}
     return {name: idx for name, idx in found.items() if idx is not None}
+
+
+def raw_price(raw: dict | None) -> Decimal | None:
+    """Полная цена за штуку из сохранённой строки отчёта («заголовок: значение») — для отчётов, загруженных раньше."""
+    for title, value in (raw or {}).items():
+        if any(a in norm(title) for a in PRICE_TITLES):
+            return known_price(parse_number(value))
+    return None
+
+
+def known_price(price: Decimal | None) -> Decimal | None:
+    return price if price is not None and price > 0 else None
 
 
 def _to_int(value) -> int | None:
@@ -79,6 +93,7 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
     auto_total = Decimal(0)
     revenue_base = Decimal(0)
     late_points = Decimal(0)
+    prices = ozon_price.Collector()
     by_type: dict[str, Decimal] = {}
     untyped_rows, untyped_total = 0, Decimal(0)
     lines: list[AccrualLine] = []
@@ -102,6 +117,8 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
         by_type[type_raw] = by_type.get(type_raw, Decimal(0)) + amount
         if accrual_types.is_late_points(type_raw, parse_date(cell(row, cols.get("date")))):
             late_points += amount
+        prices.add(type_raw, amount, known_price(parse_number(cell(row, cols.get("price")))),
+                   _to_int(cell(row, cols.get("qty"))))
         if parsed is not None:  # пустая или нечитаемая сумма — не операция с суммой 0
             lines.append(AccrualLine(
                 row_no=i + 1,
@@ -150,6 +167,7 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
         cost_sales=money(ledger.cost_sales),
         by_type={k: money(v) for k, v in by_type.items()},
         late_points=money(late_points),
+        ozon_price=prices.result(),
         by_article=ledger.by_article(),
         missing_cost=ledger.missing_cost(),
         warnings=limit_warnings(warnings),

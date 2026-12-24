@@ -98,7 +98,13 @@ async def test_without_business_matches_pnl(client, tokens):
     assert r["cost"] == {**r["cost"], "title": "Себестоимость с НДС", "amount": "-12374.90"}
     assert st["profit_ozon"] == st["profit_before_tax"] == p["profit_before_tax"] == "-1419.07"
     assert (st["tax"], st["net"], st["margin"]) == (p["tax"], p["net"], p["margin"]) == ("0.00", "-1419.07", "-5.98")
-    assert r["net"]["pct"] == "-5.98" and r["revenue"]["pct"] == "100.00"
+    # проценты трат — от полной цены, от неё Ozon считает комиссию (решение владельца 24.12.2026); прибыль — от выручки
+    assert body["ozon_price"] == {"full": "46328.00", "sales": 39, "missing": 0, "commission": "-21774.16",
+                                  "returned": "22397.98"}
+    assert r["net"]["pct"] == r["profit_ozon"]["pct"] == "-5.98" and r["revenue"]["pct"] == "51.18"
+    types = {t["name"]: t["pct"] for t in r["commission"]["types"]}
+    assert types == {"Вознаграждение за продажу": "-47.00", "Возврат вознаграждения": "5.15"}
+    assert (r["commission"]["pct"], r["cost"]["pct"], r["ozon_total"]["pct"]) == ("-41.85", "-26.71", "23.65")
 
 
 async def test_business_expenses_and_tax(client, tokens):
