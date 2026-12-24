@@ -1,12 +1,13 @@
 """Общая предельная цена в бустингах (шаг 9.2b, этапы 0 и 1): в какие акции товар войдёт и из каких выйдет при новой
 цене, лесенка не отправляет ступени в бустинги, команда `admin.sh limit-price-check` только читает."""
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal as D
 
 from sqlalchemy import update
 
 from app.engine import limit_price as lp
+from app.engine.promo_ladder import Econ, Settings, thresholds
 from app.models.promo_ladder import PromoLadderAction
 from tests.conftest import USER
 from tests.test_deploy import run_admin
@@ -76,6 +77,129 @@ def test_kinds():
     assert lp.is_common_price("Новогодний максимальный бустинг: усиление", "DISCOUNT")
     assert lp.is_common_price("Скидка на сток", None) and lp.is_common_price("Акция", "STOCK_DISCOUNT")
     assert not lp.is_common_price("Распродажа стока. Январь", "DISCOUNT") and not lp.is_common_price(None, None)
+
+
+# --- этап 2: уровни цены и план по дням (эталон — 6001, ответ Ozon 24.12.2026) ---
+
+DAY = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+JAN12, FAR = datetime(2027, 1, 12, 20, 59, 59, tzinfo=UTC), datetime(2027, 12, 31, 20, 59, 59, tzinfo=UTC)
+# прибыль = 0,3992 × цена − 332,476: точки расчёта сервиса 17.12 (1 230 ₽ → 158,54; 1 205 ₽ → 148,56)
+ECON = Econ(D("0.3992"), D("332.476"), target_margin=D(10), low_margin=D(5))
+TH = thresholds(ECON, Settings())
+
+
+def owner_offers(**kw) -> list[lp.Offer]:
+    return [
+        offer(ELASTIC, 1245, True, end=FAR, boost_min=D(15), boost_max=D(55), price_max_boost=D(995)),
+        offer(SUPER, 1252, True, end=JAN12, boost=D(65), **kw),
+        offer(MAX, 1265, True, end=JAN12, boost=D(55)),
+        offer(BOOST, 1265, True, end=JAN12, boost=D(55)),
+    ]
+
+
+def make_plan(offers, current=1245, **kw) -> lp.PricePlan:
+    return lp.plan(offers, D(current), DAY, ECON, TH, **kw)
+
+
+def short(plan: lp.PricePlan) -> list[tuple]:
+    return [(int(s.price), s.enter.isoformat()[5:], s.exit and s.exit.isoformat()[5:]) for s in plan.steps]
+
+
+def test_levels_of_owner_product():
+    """Рекомендуем самую высокую цену с наибольшим бустингом — 1 252 ₽ («Супербустинг»), а не самый высокий порог."""
+    out = lp.levels(owner_offers(), DAY.date(), ECON, TH)
+    assert [(int(x.price), len(x.inside), x.boost) for x in out] == [(1265, 2, D(55)), (1252, 3, D(65)), (1245, 4, D(65))]
+    assert [int(x.price) for x in out if x.recommended] == [1252]
+    assert [x.profit for x in out] == sorted((x.profit for x in out), reverse=True)  # ниже цена — меньше прибыль
+    assert lp.level_at(D(1230), owner_offers(), DAY.date(), ECON, TH).profit == D("158.54")
+    # два порога с одним бустингом — дороже; бустинг неизвестен нигде — самый высокий порог
+    same = lp.levels([offer("a", 100, boost=D(55)), offer("b", 90, boost=D(55))], DAY.date(), Econ(D(1), D(10), D(5), D(1)),
+                     thresholds(Econ(D(1), D(10), D(5), D(1)), Settings()))
+    assert [x.recommended for x in same] == [True, False]
+    blind = lp.levels([offer(t, x) for t, x in OWNER.items()], DAY.date(), ECON, TH)
+    assert [int(x.price) for x in blind if x.recommended] == [1265] and blind[0].boost is None
+
+
+def test_elastic_boost_range():
+    """Точный процент между крайними ценами знает только Ozon: показываем «от … до …», не выдумываем."""
+    e = owner_offers()[0]
+    assert e.boost_at(D(1246)) == (None, None) and e.boost_at(D(1245)) == (15, 15)
+    assert e.boost_at(D(1100)) == (15, 55) and e.boost_at(D(995)) == (55, 55) == e.boost_at(D(900))
+
+
+def test_plan_goes_down_by_thresholds_then_up():
+    p = make_plan(owner_offers())
+    assert short(p) == [(1265, "12-24", "12-26"), (1252, "12-27", "12-29"), (1245, "12-30", "01-01")]
+    assert [s.kind for s in p.steps] == [lp.RAISE, lp.LOWER, lp.LOWER]
+    assert p.steps[0].leaves == sorted([ELASTIC, SUPER]) and p.steps[1].joins == [SUPER] and p.steps[2].joins == [ELASTIC]
+    assert p.end == lp.END_LEVELS and (int(p.next.price), p.next.enter, p.next.kind) == (1265, date(2027, 1, 2), lp.RAISE)
+    # окна идут друг за другом без наложений и пропусков
+    for a, b in zip(p.steps, p.steps[1:], strict=False):
+        assert b.enter == a.exit + timedelta(days=1) and b.price < a.price
+
+
+def test_plan_prices_do_not_depend_on_current_price():
+    """Снижение по кругу (предупреждение Ozon): из любой цены план ведёт к тем же порогам."""
+    for now_price in (600, 1100, 1245, 1265, 2000):  # от низкой цены подъём идёт частями, поэтому сравниваем цены, не даты
+        assert [int(s.price) for s in make_plan(owner_offers(), now_price).steps] == [1265, 1252, 1245]
+    assert make_plan(owner_offers(), 1265).steps[0].kind == lp.KEEP
+
+
+def test_own_days_and_skipped_promo():
+    p = make_plan(owner_offers(), days={D(1252): 7}, skip=[ELASTIC])
+    assert short(p) == [(1265, "12-24", "12-26"), (1252, "12-27", "01-02")] and p.next.enter == date(2027, 1, 3)
+
+
+def test_floor_stops_the_plan():
+    """Порог ниже границы — не ступень; все пороги ниже — плана нет, рекомендации тоже."""
+    p = make_plan([*owner_offers(), offer("Дешёвая", 900, end=JAN12, boost=D(90))])
+    assert all(s.price >= TH.floor for s in p.steps) and p.end == lp.END_FLOOR
+    low = [offer("Дешёвая", 900, end=JAN12, boost=D(90))]
+    assert not make_plan(low).steps and make_plan(low).next is None
+    [level] = lp.levels(low, DAY.date(), ECON, TH)
+    assert level.status == lp.BELOW_FLOOR and not level.recommended
+    # скидка сверху предельной цены: граница и маржа — по цене уже с ней
+    assert lp.level_at(D(1000), [], DAY.date(), ECON, TH).status == lp.BELOW_TARGET
+    cut = lp.level_at(D(1000), [], DAY.date(), ECON, TH, extra_pct=D(10))
+    assert cut.status == lp.BELOW_FLOOR and cut.profit == ECON.profit(D(900))
+
+
+def test_no_cost_is_not_zero():
+    [level] = lp.levels([offer("x", 100)], DAY.date(), None, None)
+    assert level.status == lp.UNKNOWN and level.margin is level.profit is None and not level.recommended
+    assert lp.plan([offer("x", 100)], D(90), DAY, None, None).steps == []
+
+
+def test_promos_end_and_start():
+    """Ступень не дольше своей акции; новая акция внутри ступени — отдельной строкой; акций нет — цена не ниже цели."""
+    end, start = DAY + timedelta(days=1), DAY + timedelta(days=2)
+    p = make_plan([offer("Короткая", 1300, end=end), offer("Длинная", 1200, end=DAY + timedelta(days=9)),
+                   offer("Будущая", 1250, start=start, end=DAY + timedelta(days=6))], 1200)
+    assert short(p)[0] == (1300, "12-24", "12-25") and short(p)[1][:2] == (1250, "12-26")
+    alone = make_plan([offer("Одна", 1100, end=DAY + timedelta(days=9)),
+                       offer("Будущая", 1100, start=start, end=DAY + timedelta(days=5))], 1100)
+    assert short(alone) == [(1100, "12-24", "01-02")] and alone.end == lp.END_PROMOS and alone.next is None
+    assert alone.steps[0].changes == [(date(2026, 12, 26), "Будущая", True), (date(2026, 12, 30), "Будущая", False)]
+    assert alone.idle_price == TH.anchor > 1100
+    # после перерыва новая акция с порогом ниже прежней цены — новый цикл, а не молчание
+    later = make_plan([offer("Одна", 1250, end=DAY + timedelta(days=4)),
+                       offer("Новая", 1150, start=DAY + timedelta(days=8), end=DAY + timedelta(days=20))], 1250)
+    assert later.end == lp.END_PROMOS and later.steps[0].exit == date(2026, 12, 28)
+    assert (later.next.price, later.next.enter, later.next.kind) == (D(1150), date(2027, 1, 1), lp.LOWER)
+    # одна постоянная акция — держим цену, а не поднимаем и опускаем по кругу
+    forever = make_plan([owner_offers()[0]])
+    assert short(forever) == [(1245, "12-24", None)] and forever.next is None and forever.end == lp.END_LEVELS
+
+
+def test_raise_waits_for_freeze_and_goes_by_20_pct():
+    frozen = make_plan(owner_offers(freeze=DAY - timedelta(hours=1)))
+    assert frozen.raise_blocked == [SUPER]
+    assert [int(s.price) for s in frozen.steps] == [1245]  # снижать можно, поднимать нельзя
+    assert frozen.next is None and frozen.steps[0].exit is None  # потом остаётся один «Эластичный» — выше некуда
+    p = make_plan(owner_offers(), 800)
+    assert p.steps[0].path == [D(960), D(1152), D(1265)]
+    assert all(b <= a * D("1.2") for a, b in zip([D(800), *p.steps[0].path], p.steps[0].path, strict=False))
+    assert p.steps[0].exit == date(2026, 12, 28)  # два дня подъёма + три дня ступени
 
 
 def boosts(ozon) -> None:  # noqa: F811
