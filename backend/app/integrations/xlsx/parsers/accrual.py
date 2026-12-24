@@ -78,6 +78,7 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
     ledger = SalesLedger(costs)
     auto_total = Decimal(0)
     revenue_base = Decimal(0)
+    late_points = Decimal(0)
     by_type: dict[str, Decimal] = {}
     untyped_rows, untyped_total = 0, Decimal(0)
     lines: list[AccrualLine] = []
@@ -99,6 +100,8 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
         amount = parsed or Decimal(0)
         auto_total += amount
         by_type[type_raw] = by_type.get(type_raw, Decimal(0)) + amount
+        if accrual_types.is_late_points(type_raw, parse_date(cell(row, cols.get("date")))):
+            late_points += amount
         if parsed is not None:  # пустая или нечитаемая сумма — не операция с суммой 0
             lines.append(AccrualLine(
                 row_no=i + 1,
@@ -146,6 +149,7 @@ def parse_accrual(rows: Sequence[Row], detection: Detection, costs: CostProvider
         revenue_base=money(revenue_base),
         cost_sales=money(ledger.cost_sales),
         by_type={k: money(v) for k, v in by_type.items()},
+        late_points=money(late_points),
         by_article=ledger.by_article(),
         missing_cost=ledger.missing_cost(),
         warnings=limit_warnings(warnings),

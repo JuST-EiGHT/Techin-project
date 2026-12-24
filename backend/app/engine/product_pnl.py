@@ -34,7 +34,6 @@ CENT = Decimal("0.01")
 REVENUE = accrual_types.REVENUE  # и «Сумма реализации» (новый формат Ozon) — accrual_types
 RETURN = accrual_types.RETURN
 SALES_TYPES = (*accrual_types.REVENUE_NAMES, "баллы за скидки", "программы партнеров")  # «Продажи» Ozon: по цене продавца
-POINTS = "баллы за скидки"
 COMMISSION_WORDS = ("вознаграждени",)  # вознаграждение за продажу, возврат вознаграждения
 RETURNS_WORDS = ("обратн", "невыкуп", "возврат")  # обратная логистика, обработка возвратов, отмен и невыкупов
 # возврат выручки, баллов и партнёрских выплат — сторона продаж, а не расход на возврат; компенсации — доход
@@ -304,7 +303,7 @@ def compute(
         post = postings.setdefault(offer, {}).setdefault(ln.posting_number, _Posting()) if ln.posting_number else None
         if post and is_sales(ln.type_name) and ln.amount > 0:
             post.sales += ln.amount
-            post.points = post.points or norm(ln.type_name) == POINTS
+            post.points = post.points or accrual_types.is_points(ln.type_name)
         if group == "revenue":
             qty = ln.quantity or 1  # как в отчёте: пусто или 0 — одна штука
             row.revenue += ln.amount
@@ -322,11 +321,11 @@ def compute(
                 acc[0] += cost
                 acc[1] += qty
         elif accrual_types.is_return(ln.type_name):
-            row.returned_qty += ln.quantity or 1
+            row.returned_qty += abs(ln.quantity) if ln.quantity else 1  # у возврата количество бывает и −1
             if post:
                 post.returned = True
         elif group == "returns" and post:
-            post.return_qty = max(post.return_qty, ln.quantity or 1)
+            post.return_qty = max(post.return_qty, abs(ln.quantity) if ln.quantity else 1)
 
     for offer, row in rows.items():
         for number, p in postings.get(offer, {}).items():

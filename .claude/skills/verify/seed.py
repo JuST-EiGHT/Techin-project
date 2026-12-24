@@ -1,6 +1,8 @@
 """Тестовый магазин для проверки в браузере и замеров (skill verify): пользователь t1@example.com / password123,
 40 товаров с длинными названиями, цены, остатки на 4 кластерах, начисления Ozon API за 120 дней (2–7 продаж в день,
-привязаны к товарам), таблица продаж. Только для локальной базы ozon_e2e — не для сервера.
+привязаны к товарам), таблица продаж; заказы (отправления FBO за 90 дней, шаг 10.8a): каждая продажа — доставленный заказ
+за 1–5 дней до начисления, ~12 % заказов отменены (треть — после отправки), заказы последних 3 дней ещё едут, ~3 % покупок
+вернули («Возврат выручки» по номеру отправления). Только для локальной базы ozon_e2e — не для сервера.
 
     cd backend && PYTHONPATH=. python ../.claude/skills/verify/seed.py
 """
@@ -16,6 +18,7 @@ from app.db.session import AsyncSessionLocal
 from app.models.api_credential import ApiCredential
 from app.models.accrual import Accrual, AccrualDay
 from app.models.customer_price import CustomerPrice
+from app.models.posting import FBO, Posting, PostingItem, PostingSync
 from app.models.product import Product, ProductPrice
 from app.models.promotion import Promotion, PromotionProduct
 from app.models.user import User
@@ -79,6 +82,7 @@ async def main() -> None:
             db.add(PromotionProduct(promotion_id=promo.id, product_id=p.id, is_active=n < 4, first_seen_at=now, synced_at=now,
                                     action_price=Decimal(300 + 50 * n), max_action_price=Decimal(320 + 50 * n)))
         await db.execute(delete(Accrual).where(Accrual.user_id == user.id))
+        orders: list[tuple[date, Product, str, Decimal, str]] = []  # день заказа, товар, номер, цена, статус
         for d in range(120):
             day, k = today - timedelta(days=d + 1), 0
             for _ in range(random.randint(2, 7)):
@@ -90,16 +94,34 @@ async def main() -> None:
                     db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku, type_name=t,
                                    accrual_date=day, amount=amount, quantity=qty, source="api", sync_scope=f"day:{day}",
                                    line_no=k, raw_json={"operation": "x" * 1500}))
-                if random.random() < 0.05:  # ~5 % возвращают после покупки: «Списание возвращённого товара» в расчёте цены
-                    for t, amount in (("Возврат выручки", -price), ("Обратная логистика", Decimal(-50))):
+                orders.append((day - timedelta(days=random.randint(1, 5)), p, post, price, "delivered"))
+                if random.random() < 0.03:  # покупку вернули через несколько дней
+                    back = min(day + timedelta(days=random.randint(2, 8)), today - timedelta(days=1))
+                    for kind, amount, qty in (("Возврат выручки", -price, -1), ("Обратная логистика", Decimal(-50), 1)):
                         k += 1
-                        db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku, type_name=t,
-                                       accrual_date=day, amount=amount, quantity=1, source="api",
-                                       sync_scope=f"day:{day}", line_no=k))
+                        db.add(Accrual(user_id=user.id, product_id=p.id, posting_number=post, sku=p.ozon_sku,
+                                       type_name=kind, accrual_date=back, amount=amount, quantity=qty, source="api",
+                                       sync_scope=f"ret:{post}", line_no=k))
             k += 1
             db.add(Accrual(user_id=user.id, type_name="Размещение товаров на складах", accrual_date=day, amount=Decimal(-40),
                            source="api", sync_scope=f"day:{day}", line_no=k))
             db.add(AccrualDay(user_id=user.id, day=day, synced_at=now, entries=k))
+        for d in range(90):  # отмены и заказы, которые ещё едут
+            day = today - timedelta(days=d)
+            for _ in range(random.randint(0, 2) if d > 2 else random.randint(2, 5)):
+                p = random.choice(products)
+                status = "cancelled" if d > 2 or random.random() < 0.2 else "delivering"
+                orders.append((day, p, f"{random.randint(10**7, 10**8)}-0002-1", Decimal(random.randint(500, 3500)), status))
+        start = today - timedelta(days=90)
+        for i, (day, p, number, price, status) in enumerate(orders):
+            if day < start:
+                continue
+            post = Posting(user_id=user.id, scheme=FBO, posting_number=number, status=status, day=day, synced_at=now,
+                           ordered_at=datetime(day.year, day.month, day.day, 9, tzinfo=timezone.utc),
+                           raw_json={"cancellation": {"cancelled_after_ship": status == "cancelled" and i % 3 == 0}})
+            post.items = [PostingItem(sku=p.ozon_sku, offer_id=p.offer_id, product_id=p.id, quantity=1, price=price)]
+            db.add(post)
+        db.add(PostingSync(user_id=user.id, scheme=FBO, loaded_from=start, synced_at=now))
         # ненастоящий ключ Ozon: главная и разделы показывают данные, как у магазина с ключом (в Ozon не ходим —
         # синхронизация с ним упадёт с ошибкой ключа, проверкам интерфейса это не мешает)
         db.add(ApiCredential(user_id=user.id, label="Тестовый ключ", client_id="000000", api_key_encrypted=encrypt("test"),
@@ -107,7 +129,7 @@ async def main() -> None:
         await db.commit()
         await sales.rebuild_all(db, user.id)
         await db.commit()
-    print("готово: 40 товаров, начисления за 120 дней, цены для покупателя, акция")
+    print("готово: 40 товаров, начисления за 120 дней, заказы за 90 дней, цены для покупателя, акция")
 
 
 asyncio.run(main())

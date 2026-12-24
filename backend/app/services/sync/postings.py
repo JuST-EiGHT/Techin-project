@@ -20,6 +20,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.engine.order_outcomes import is_cancelled  # noqa: F401 — общее правило отмены, им пользуются сервисы
 from app.integrations.ozon.client import OzonClient
 from app.models.posting import FBO, FBS, Posting, PostingItem, PostingSync
 from app.models.product import Product
@@ -130,10 +131,6 @@ def parse(p: dict, scheme: str) -> Parsed | None:
         cluster_from=to_str(finance.get("cluster_from"), 255), cluster_to=to_str(finance.get("cluster_to"), 255),
         items=[(sku, offer, qty, price) for (sku, offer), (qty, price) in merged.items()], raw=sanitize(p),
     )
-
-
-def is_cancelled(status: str) -> bool:
-    return status.startswith("cancelled") or status == "not_accepted"
 
 
 # ── запросы к Ozon ──

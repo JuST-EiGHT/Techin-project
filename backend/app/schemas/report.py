@@ -39,6 +39,7 @@ class NormalizedReportData(BaseModel):
     revenue_base: Decimal = Field(description="База для процентов и маржи")
     cost_sales: Decimal = Field(description="Себестоимость проданного без НДС (только известная)")
     by_type: dict[str, Decimal]
+    late_points: Decimal = Field(Decimal(0), description="Из «Баллов за скидки» — начислено с 01.12.2026: не доход для налога")
     by_article: dict[str, ArticleSales]
     missing_cost: list[MissingCost]
     warnings: list[str]

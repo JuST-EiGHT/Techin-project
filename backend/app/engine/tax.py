@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from functools import cache
 from pathlib import Path
 
+from app.engine import accrual_types
 from app.integrations.xlsx.common import norm
 from app.schemas.report import NormalizedReportData
 
@@ -269,15 +270,23 @@ def _money(value: Decimal) -> Decimal:
 INCOME_RETURNS = ("возврат выручки", "возврат суммы реализации")  # уменьшают доход, а не идут в расходы
 
 
-def split_accruals(by_type: dict[str, Decimal]) -> tuple[Decimal, Decimal]:
+def split_accruals(by_type: dict[str, Decimal], late_points: Decimal = ZERO) -> tuple[Decimal, Decimal]:
     """Начисления по типам → (доход, удержания Ozon). Доход — «Выручка», «Баллы за скидки», выплаты
     партнёров и другие поступления минус «Возврат выручки»; удержания — остальные списания минус
-    их возвраты («Возврат вознаграждения»). Доход − удержания = сколько пришло от Ozon."""
+    их возвраты («Возврат вознаграждения»). Доход − удержания = сколько пришло от Ozon.
+
+    С 01.12.2026 (решение владельца 24.12.2026, письмо ФНС от 02.09.2026 № СД-35-3/11693@) баллы — не доход, а расчёт
+    услуг Ozon: late_points (баллы, начисленные с этого дня) и «Пересчёт стоимости услуг» (появился вместо баллов)
+    уменьшают удержания. Баллы до 01.12.2026 — как раньше."""
     income = expenses = ZERO
     for name, amount in by_type.items():
         text = norm(name)
         amount = Decimal(amount)
-        if any(marker in text for marker in INCOME_RETURNS):
+        if accrual_types.is_points(text):
+            amount, expenses, late_points = amount - late_points, expenses - late_points, ZERO
+        if accrual_types.is_service_recalc(text):
+            expenses -= amount
+        elif any(marker in text for marker in INCOME_RETURNS):
             income += amount
         elif amount > 0 and "возврат" not in text:
             income += amount
@@ -290,8 +299,10 @@ def report_tax_input(data: NormalizedReportData, cost_with_vat: Decimal, payout:
     """Суммы отчёта для расчёта налога. payout — «сколько реально пришло», если пользователь его поправил."""
     days = (data.period_end - data.period_start).days + 1 if data.period_start and data.period_end else 30
     if data.report_type == "accrual":
-        income, expenses = split_accruals(data.by_type)
-        note, known = "выручка, баллы за скидки и выплаты партнёров за вычетом возвратов", True
+        income, expenses = split_accruals(data.by_type, data.late_points)
+        new_rules = data.period_start is not None and data.period_start >= accrual_types.POINTS_END
+        note = f"выручка{'' if new_rules else ', баллы за скидки'} и выплаты партнёров за вычетом возвратов"
+        known = True
     else:  # в отчёте о реализации — продажи по цене для покупателя, удержаний Ozon в нём нет
         income, expenses = data.auto_total, ZERO
         note, known = "«Итого реализовано» и выплаты партнёров", False

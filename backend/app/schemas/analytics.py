@@ -16,6 +16,13 @@ class Values(BaseModel):
     returned_qty: int | None
     returns_amount: str | None  # возвраты, ₽
     avg_price: str | None  # выручка / проданные штуки
+    # чем закончились заказы (шаг 10.8a, только с outcomes=1): по дню заказа, как в кабинете Ozon
+    ordered_units: int | None = None  # заказано, шт., вместе с отменёнными
+    ordered_sum: str | None = None  # заказано на сумму, ₽
+    cancelled_units: int | None = None
+    order_returns: int | None = None  # возвращено из этих заказов, шт.
+    bought_units: int | None = None  # выкуплено = заказано − отменено − возвращено (с теми, что едут)
+    order_avg_price: str | None = None  # заказано на сумму / заказано, шт.
 
 
 class PrevPoint(Values):
@@ -35,6 +42,10 @@ class Point(Values):
 
 
 class Totals(Values):
+    cancelled_after_ship: int | None = None  # из отменённых — после отправки (в пути, не забрали)
+    cancelled_sum: str | None = None
+    order_returns_sum: str | None = None
+    in_transit: int | None = None  # из выкупленных — ещё едут
     missing_days: int
     orders_missing_days: int
     missing_cost: int  # товаров без себестоимости — их прибыль не посчитана
@@ -72,6 +83,12 @@ class Changes(BaseModel):
     returned_qty: str | None
     returns_amount: str | None
     avg_price: str | None
+    ordered_units: str | None = None
+    ordered_sum: str | None = None
+    cancelled_units: str | None = None
+    order_returns: str | None = None
+    bought_units: str | None = None
+    order_avg_price: str | None = None
     margin_pp: str | None  # маржа — в процентных пунктах
 
 
@@ -172,39 +189,42 @@ class Leaders(BaseModel):
     sales: SalesLeaders
 
 
-# ── «Аналитика продаж» (шаг 10.8) ──
-class SalesRow(BaseModel):
+# ── «Аналитика продаж» (шаг 10.8; с 10.8a — по заказам, как в кабинете Ozon) ──
+class SalesOutcome(BaseModel):
+    """Чем закончились заказы — по дню заказа. Отправления за период не загружены — null (нет данных, а не 0)."""
+
+    ordered: int | None  # заказано, шт., вместе с отменёнными
+    ordered_sum: str | None  # заказано на сумму, ₽ (цена в отправлении × штуки)
+    cancelled: int | None
+    cancelled_after_ship: int | None  # из отменённых — после отправки (в пути, не забрали)
+    cancel_share: str | None  # % от заказанного
+    returned: int | None  # покупку из этих заказов вернули
+    return_share: str | None
+    bought: int | None  # выкуплено = заказано − отменено − возвращено (с теми, что ещё едут)
+    bought_share: str | None
+    in_transit: int | None  # из выкупленных — ещё едут
+    avg_price: str | None  # средняя цена заказа
+
+
+class SalesRow(SalesOutcome):
     product: LeaderProduct
-    orders: int | None  # отправления без отмен; отправления не загружены — null
-    ordered_qty: int | None
-    sold_qty: int | None  # по начислениям; дней с данными нет — null
-    returned_qty: int | None
-    return_share: str | None  # возвращено / продано, %
-    revenue: str | None
-    returns_amount: str | None
-    avg_price: str | None
-    prev_sold_qty: int | None
+    prev_ordered: int | None  # заказано в прошлом периоде
     expected: str | None  # ожидали с поправкой на дни с данными
     change_pct: str | None
     direction: str | None  # up | down — заметное изменение; null — в пределах колебаний или не сравнивали
 
 
-class SalesTotals(BaseModel):
-    orders: int
-    ordered_qty: int
-    sold_qty: int
-    returned_qty: int
-    revenue: str
-    return_share: str | None
+class SalesTotals(SalesOutcome):
+    lost_sum: str  # «потеря оборота»: отменено и возвращено по цене заказа
+    postings: int  # отправлений в заказах
 
 
 class SalesTable(BaseModel):
     date_from: str
     date_to: str
     previous: Range
-    days: int
+    days: int  # дней с загруженными отправлениями
     prev_days: int
-    orders_days: int
     compared: bool
     items: list[SalesRow]
     totals: SalesTotals

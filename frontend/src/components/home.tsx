@@ -24,13 +24,13 @@ import { useSyncStatus } from '@/lib/sync'
 
 const range = (from: string, to: string) => `period=custom&from=${from}&to=${to}`
 
-/** Куда ведут показатели: выручка, заказы и продажи — «Аналитика продаж» (10.8), прибыль и маржа — «Аналитика
- * прибыльности» (10.9). */
+/** Куда ведут показатели: заказы — «Аналитика продаж» (по дню заказа, 10.8a); выручка, продажи, прибыль и маржа — по
+ * начислениям, их разбор — «Аналитика прибыльности» (10.9). */
 export const METRIC_LINKS: Partial<Record<MetricKey, (from: string, to: string) => string>> = {
-  revenue: (from, to) => `/dashboard/analytics/sales?${range(from, to)}`,
+  revenue: (from, to) => `/dashboard/analytics/profit?${range(from, to)}`,
   orders: (from, to) => `/dashboard/analytics/sales?${range(from, to)}`,
   ordered_amount: (from, to) => `/dashboard/analytics/sales?${range(from, to)}`,
-  sold_qty: (from, to) => `/dashboard/analytics/sales?${range(from, to)}`,
+  sold_qty: (from, to) => `/dashboard/analytics/profit?${range(from, to)}`,
   profit: (from, to) => `/dashboard/analytics/profit?${range(from, to)}`,
   margin: (from, to) => `/dashboard/analytics/profit?${range(from, to)}`,
 }

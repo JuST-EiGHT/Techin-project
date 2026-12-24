@@ -484,3 +484,13 @@ async def test_ad_share_uses_order_price(client, tokens, sessions):
     r = await client.put(f"/api/v1/price/extras/{c.id}", json={"ad_pct": "10"}, headers=auth(tokens))
     assert r.status_code == 200, r.text
     assert D((await calc(client, tokens, c.id))["inputs"]["ad_pct"]) == 10
+
+
+@pytest.mark.parametrize("qty", [1, -1, None])
+def test_return_quantity_sign(qty):
+    """Количество у возврата приходит и как 1, и как −1: возврат и невыкуп считаются одинаково, а списание
+    возвращённого товара — всегда расход."""
+    lines = [ln("Сумма реализации", "700", "A", 1, f"P{i}") for i in range(3)] + [
+        ln("Возврат суммы реализации", "-700", "A", qty, "P0"), ln("Обратная логистика", "-50", "A", qty, "NB")]
+    row = compute(lines, {}, no_cost, True, D(1)).rows[0]
+    assert (row.qty, row.returned_qty, row.not_bought) == (3, 1, 1)

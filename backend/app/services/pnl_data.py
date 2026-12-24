@@ -17,8 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.engine import accrual_types
-from app.engine.product_pnl import POINTS
-from app.integrations.xlsx.common import norm
 from app.integrations.xlsx.parsers.base import MISSING_COST_WARNING
 from app.models.accrual import SOURCE_API, SOURCE_XLSX, Accrual, AccrualDay, AccrualType
 from app.models.posting import Posting, PostingItem
@@ -191,7 +189,7 @@ async def order_prices(db: AsyncSession, user_id: uuid.UUID, lines: list[Line]) 
     """(Номер отправления, артикул) → цена продавца за штуку в заказе, до скидки Ozon — для продаж без «Баллов за
     скидки»: с 1.12.2026 скидка баллами не возвращается и в начислениях остаётся только цена покупателя."""
     sold = {ln.posting_number for ln in lines if ln.posting_number and is_revenue(ln)}
-    sold -= {ln.posting_number for ln in lines if norm(ln.type_name) == POINTS}
+    sold -= {ln.posting_number for ln in lines if accrual_types.is_points(ln.type_name)}
     out: dict[tuple[str, str], Decimal] = {}
     numbers = sorted(sold)
     for i in range(0, len(numbers), 5000):  # у PostgreSQL предел параметров запроса
@@ -235,9 +233,12 @@ def build(
     articles: dict[str, dict] = {}
     missing: dict[str, dict] = {}
     cost_with_vat: dict[date, Decimal] = {}
+    late_points = ZERO
     revenue_rows = rows_without_article = 0
     for ln in lines:
         by_type[ln.type_name] = by_type.get(ln.type_name, ZERO) + ln.amount
+        if accrual_types.is_late_points(ln.type_name, ln.day):
+            late_points += ln.amount
         if not is_revenue(ln):
             continue
         revenue_rows += 1
@@ -295,6 +296,7 @@ def build(
         revenue_base=sum((ln.amount for ln in lines if is_revenue(ln)), ZERO),
         cost_sales=sum((a["cost"] for a in articles.values()), ZERO),
         by_type=by_type,
+        late_points=late_points,
         by_article=by_article,
         missing_cost=[MissingCost(**m) for m in missing.values()],
         warnings=warnings,
